@@ -10,6 +10,8 @@ const {createBrowserFixture,root} = require('./browser-fixture.cjs');
   const history=async()=>{await page.click('#openGeneralSettings');await page.getByRole('button',{name:'История раскладок',exact:true}).click();};
   try {
     await page.waitForFunction(()=>YunagiFeatures.state);
+    assert.equal(await input.getAttribute('placeholder'),null,'the empty search field has no instructional caption');
+    assert.equal(await input.getAttribute('aria-label'),'Поисковый запрос','search keeps its accessible name without a placeholder');
     await context.grantPermissions(['clipboard-read','clipboard-write']);
     await input.fill('25*4');
     assert.match(await results.innerText(),/= 100/);

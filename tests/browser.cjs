@@ -234,7 +234,9 @@ const server = http.createServer((req, res) => {
     assert.ok(collision.after>collision.before && collision.landed,'falling flakes land and restart above the viewport');
     const initialSnow=await page.evaluate(()=>[...snowDrifts.surfaces.values()][0].heights.reduce((a,b)=>a+b,0));
     await page.evaluate(rect=>{
-      for(let n=0;n<20;n++)for(let x=rect.x+20;x<rect.x+rect.width-20;x+=10)snowDrifts.deposit(x,rect.y-30,rect.y+2,5);
+      // Keep this brushing fixture below saturation; full-bank overflow has its
+      // own regression tests and would introduce falling snow before the brush.
+      for(let n=0;n<3;n++)for(let x=rect.x+20;x<rect.x+rect.width-20;x+=10)snowDrifts.deposit(x,rect.y-30,rect.y+2,5);
       snowDrifts.draw(0);
     },ledge);
     const loadedSnow=await page.evaluate(()=>snowDrifts.surfaces.get('[data-layout-item="weather"]').heights.reduce((a,b)=>a+b,0));

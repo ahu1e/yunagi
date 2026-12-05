@@ -66,7 +66,12 @@
     capacity(t, phase) {
       return MAX_HEIGHT * Math.sin(Math.PI * t) ** .65 * (.79 + .14 * Math.sin(t * 11 + phase) + .07 * Math.cos(t * 23 + phase));
     }
-    deposit(x, beforeY, afterY, size = 3, endX = x, source = null, volume = null) {
+    deposit(x, beforeY, afterY, size = 3, endX = x, source = null, volume = null, contactRadius = 0) {
+      // Sweep the bottom of a visible flake, not just its center. Keep the
+      // radius optional for volume-carrying fragments and existing callers.
+      const bottomOffset = Math.max(0, Math.min(6, contactRadius));
+      beforeY += bottomOffset;
+      afterY += bottomOffset;
       const dy = afterY - beforeY;
       if (dy <= 0) return false;
       const dx = endX - x;
@@ -102,10 +107,27 @@
       let weight = 0;
       for (let i = first; i <= last; i++) weight += DEPOSIT_WEIGHTS[Math.abs(i - index)];
       const amount = (volume ?? Math.min(4.5, .4 + size * .58)) / weight;
+      let overflow = 0;
       for (let i = first; i <= last; i++) {
-        hit.heights[i] = Math.max(hit.heights[i],
-          Math.min(hit.caps[i], hit.heights[i] + DEPOSIT_WEIGHTS[Math.abs(i - index)] * amount));
+        const incoming = DEPOSIT_WEIGHTS[Math.abs(i - index)] * amount;
+        const accepted = Math.min(incoming, Math.max(0, hit.caps[i] - hit.heights[i]));
+        hit.heights[i] += accepted;
+        overflow += incoming - accepted;
       }
+      // A full patch pushes fresh snow outward instead of swallowing it.
+      // Search only this small profile; a saturated ledge releases a stream
+      // over its closest rim, where the existing debris simulation takes over.
+      const direction = index < (hit.heights.length - 1) / 2 ? -1 : 1;
+      for (let distance = 1; overflow > .000001 && distance < hit.heights.length; distance++) {
+        for (const side of [direction, -direction]) {
+          const i = index + distance * side;
+          if (i <= 0 || i >= hit.heights.length - 1 || (i >= first && i <= last)) continue;
+          const accepted = Math.min(overflow, Math.max(0, hit.caps[i] - hit.heights[i]));
+          hit.heights[i] += accepted;
+          overflow -= accepted;
+        }
+      }
+      if (overflow > .000001) this.spill(hit, overflow, direction, Math.abs(dx) / Math.max(1, dy));
       return true;
     }
     spill(surface, volume, direction, speed) {
@@ -265,7 +287,8 @@
       this.surfaces.clear(); this.debris.length = 0; this.spills.length = 0; this.pointer = null;
     }
     step(delta, wind = 0) {
-      for (const { heights, width } of this.surfaces.values()) {
+      for (const surface of this.surfaces.values()) {
+        const { heights, width, caps } = surface;
         const maxRise = width / (heights.length - 1) * SETTLED_SLOPE;
         for (let i = 1; i < heights.length - 2; i++) {
           const difference = heights[i] - heights[i + 1];
@@ -273,6 +296,19 @@
           const transfer = (difference - Math.sign(difference) * maxRise) * Math.min(.25, delta * .075);
           heights[i] -= transfer;
           heights[i + 1] += transfer;
+        }
+        // A cursor can heap snow against a rim without crossing it. Let that
+        // overhang relax after the pointer stops instead of pinning it there.
+        // Natural bank capacity remains stable; only the pushed excess falls.
+        const relaxation = Math.min(.25, delta * .075);
+        for (const direction of [-1, 1]) {
+          const index = direction < 0 ? 1 : heights.length - 2;
+          const stable = Math.max(maxRise, caps[index]);
+          const excess = Math.max(0, heights[index] - stable);
+          const amount = excess * relaxation;
+          if (amount < .02) continue;
+          heights[index] -= amount;
+          this.spill(surface, amount, direction, .4);
         }
       }
       const drag = Math.pow(.985, delta);

@@ -10,6 +10,7 @@ const DEFAULTS = {
   ambientSound: "rain",
   ambientVolume: 35,
   ambientSleepMinutes: 0,
+  game2048: { version: 1, board: Array(16).fill(0), score: 0, best: 0, continued: false, undo: null },
   bookmarks: [
     { id: "legacy-bookmarks-0", name: "YouTube", url: "https://youtube.com", color: "#d34b4b" },
     { id: "legacy-bookmarks-1", name: "Spotify", url: "https://open.spotify.com", color: "#4e946b" },
@@ -30,6 +31,9 @@ const DEFAULTS = {
   accent: "snow",
   surfaceStyle: "frosted",
   customWallpaper: "",
+  customForeground: "",
+  foregroundEnabled: false,
+  foregroundBehindWidgets: ["date", "clock"],
   customVideo: "",
   hasCustomVideo: false,
   videoEnabled: false,
@@ -178,6 +182,11 @@ let wallpaperObjectSource = "";
 let wallpaperLoadingSource = "";
 let wallpaperLoadingPromise = null;
 let wallpaperLoadGeneration = 0;
+let foregroundObjectUrl = "";
+let foregroundObjectSource = "";
+let foregroundLoadingSource = "";
+let foregroundLoadingPromise = null;
+let foregroundLoadGeneration = 0;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -293,13 +302,16 @@ function saveSettings(options = {}) {
     if (!sameValue(settings[key], savedSettings[key])) settings[key] = identifyList(settings[key], key, true);
   }
   for (const [key, value] of Object.entries(settings)) {
-    if (!options.includeMedia && ["customWallpaper", "customVideo"].includes(key)) continue;
+    if (!options.includeMedia && ["customWallpaper", "customVideo", "customForeground"].includes(key)) continue;
     if (!sameValue(value, savedSettings[key])) {
       patch[key] = structuredClone(value);
       base[key] = structuredClone(savedSettings[key]);
     }
   }
-  if (!Object.keys(patch).length) return saveQueue.then(result => result !== false);
+  if (!Object.keys(patch).length) return saveQueue.then(result => result !== false ||
+    // A media failure can be fully rolled back by its caller. Its old queue
+    // result must not block switching profiles once there is nothing to retry.
+    Object.keys(DEFAULTS).every(key => sameValue(settings[key], savedSettings[key])));
   Object.assign(savedSettings, structuredClone(patch));
   for (const key of Object.keys(patch)) pendingStorageKeys.set(key, (pendingStorageKeys.get(key) || 0) + 1);
   const write = async () => {
@@ -307,13 +319,18 @@ function saveSettings(options = {}) {
       await withSettingsLock(async () => {
         const listKeys = Object.keys(patch).filter(key => Object.hasOwn(LIST_LIMITS, key));
         let stored = globalThis.chrome?.storage?.local
-          ? await chrome.storage.local.get([...listKeys, ...(patch.layoutWorkspace ? ["layoutWorkspace"] : []), "activeProfileId"])
+          ? await chrome.storage.local.get([...listKeys, ...(patch.layoutWorkspace ? ["layoutWorkspace"] : []), ...(patch.game2048 ? ["game2048"] : []), "activeProfileId"])
           : JSON.parse(localStorage.getItem("yunagi-settings") || "{}");
         const inactive = !options.replaceLists && stored.activeProfileId && stored.activeProfileId !== sourceProfile;
         if (inactive && globalThis.YunagiProfiles) stored = await YunagiProfiles.snapshot(sourceProfile);
         const committed = structuredClone(patch);
         if (committed.layoutWorkspace && !options.replaceLists && globalThis.YunagiLayouts) {
           committed.layoutWorkspace = YunagiLayouts.merge(base.layoutWorkspace, committed.layoutWorkspace, stored.layoutWorkspace, DEFAULTS);
+        }
+        if (committed.game2048 && !options.replaceLists && globalThis.Yunagi2048Core) {
+          committed.game2048 = Yunagi2048Core.normalize(committed.game2048);
+          // Tabs share one board; an older board must never lower the record.
+          committed.game2048.best = Math.max(committed.game2048.best, Yunagi2048Core.normalize(stored.game2048).best);
         }
         for (const key of listKeys) {
           const original = failedListBases.get(key) || base[key] || [];
@@ -368,6 +385,10 @@ function saveSettings(options = {}) {
 }
 
 function refreshSettingsView(keys = Object.keys(DEFAULTS)) {
+  if (keys.length === 1 && keys[0] === "game2048") {
+    globalThis.Yunagi2048?.settingsChanged(keys);
+    return;
+  }
   renderAppearance();
   renderBookmarks();
   updateEngineButton();
@@ -377,6 +398,7 @@ function refreshSettingsView(keys = Object.keys(DEFAULTS)) {
   setSnowEffect(isSnowEffectActive());
   resetIdleTimer(true);
   globalThis.YunagiFeatures?.settingsChanged(keys);
+  globalThis.Yunagi2048?.settingsChanged(keys);
   globalThis.YunagiSearch?.refresh();
 }
 
@@ -415,7 +437,7 @@ async function applySettingsChanges(changes) {
     const drawerKeys = {
       general: ["engine", "showCaption", "hiddenWidgets", "layoutMode"],
       appearance: ["accent", "surfaceStyle", "themeMode"],
-      background: ["customWallpaper", "customVideo", "hasCustomVideo", "videoEnabled", "parallaxEnabled", "brightness", "shade", "scale", "position", "daylightWallpaper"],
+      background: ["customWallpaper", "customForeground", "foregroundEnabled", "foregroundBehindWidgets", "customVideo", "hasCustomVideo", "videoEnabled", "parallaxEnabled", "brightness", "shade", "scale", "position", "daylightWallpaper"],
       snow: ["snowEnabled", "snowAccumulation", "snowSchedule", "snowDensity", "snowWind"],
       weather: ["city", "cityLocation", "units", "widgetSizes"],
       clock: ["timeFormat", "idleClockDelay", "widgetSizes"],
@@ -494,6 +516,7 @@ function renderAppearance() {
     document.documentElement.style.setProperty(`--widget-${widget}-scale`, String(size / 100));
   }
   updateWallpaperImage();
+  renderForeground();
   scheduleWallpaperVideo();
   applyCaptionVisibility();
 }
@@ -531,6 +554,7 @@ function revealWhenWallpaperReady() {
   }
   // Свои обои подставляются отдельным blob-объектом — дожидаемся и их.
   if (settings.customWallpaper && wallpaperLoadingPromise) track(wallpaperLoadingPromise);
+  if (settings.foregroundEnabled && foregroundLoadingPromise) track(foregroundLoadingPromise);
   if (!waiting) document.body.classList.add("assets-ready");
 }
 
@@ -643,6 +667,10 @@ function renderWidgetLayout() {
     return { item, top: Math.max(top, Math.min(desiredTop, maxTop)) };
   });
   for (const { item, top } of finalPositions) item.style.top = `${top}px`;
+  const leftStack = $("#leftStack");
+  if (mode === "stack" && document.body.classList.contains("foreground-active")) {
+    canvas.style.setProperty("--depth-stack-top", `${Math.max(padTop, (canvas.clientHeight - leftStack.offsetHeight) / 2)}px`);
+  }
   updateLayoutGuides();
   $("#leftStack").dataset.layoutMode = mode;
   $("#layoutEditBar")?.setAttribute("aria-hidden", String(!document.body.classList.contains("layout-editing")));
@@ -915,6 +943,113 @@ function updateWallpaperImage() {
   wallpaperLoadingPromise = loadPromise.catch((error) => showToast(error.message || "Не удалось открыть обои")).finally(() => {
     if (generation === wallpaperLoadGeneration) { wallpaperLoadingSource = ""; wallpaperLoadingPromise = null; }
   });
+}
+
+// Keep the full transparent canvas: cropping transparent borders would move the
+// cutout away from the matching wallpaper when the viewport changes.
+async function prepareForeground(file) {
+  if (!file || file.size > 8 * 1024 * 1024) throw new Error("Выбери PNG до 8 МБ");
+  if (file.type && file.type !== "image/png") throw new Error("Для переднего плана нужен прозрачный PNG");
+  const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => signature[index] === byte)) {
+    throw new Error("Для переднего плана нужен прозрачный PNG");
+  }
+  const source = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Не удалось прочитать PNG"));
+    reader.readAsDataURL(new Blob([file], { type: "image/png" }));
+  });
+  const image = new Image();
+  image.src = source;
+  try { await image.decode(); } catch { throw new Error("Не удалось открыть PNG"); }
+  const width = image.naturalWidth, height = image.naturalHeight;
+  if (!width || !height || width > 8192 || height > 8192 || width * height > 24_000_000) {
+    throw new Error("Уменьши PNG: до 8192 пикселей по стороне и 24 Мп");
+  }
+  // Read alpha in bounded strips instead of allocating another full-size image.
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = Math.min(256, height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  let transparent = false, visible = false;
+  for (let top = 0; top < height && !(transparent && visible); top += canvas.height) {
+    const rows = Math.min(canvas.height, height - top);
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, top, width, rows, 0, 0, width, rows);
+    const pixels = context.getImageData(0, 0, width, rows).data;
+    for (let index = 3; index < pixels.length && !(transparent && visible); index += 4) {
+      transparent ||= pixels[index] < 255;
+      visible ||= pixels[index] > 0;
+    }
+  }
+  canvas.width = canvas.height = 0;
+  if (!visible) throw new Error("PNG полностью прозрачный — добавь видимый передний план");
+  if (!transparent) throw new Error("В PNG нет прозрачности. Удали фон у переднего плана.");
+  return source;
+}
+
+function renderForeground() {
+  const layer = $("#wallpaperForeground");
+  if (!layer) return;
+  const shadeLayer = $(".wallpaper-foreground-shade", layer);
+  const source = settings.foregroundEnabled && /^data:image\/png;base64,/i.test(settings.customForeground || "")
+    ? settings.customForeground : "";
+  layer.style.backgroundPosition = settings.position || "center";
+  if (shadeLayer) {
+    shadeLayer.style.webkitMaskPosition = settings.position || "center";
+    shadeLayer.style.maskPosition = settings.position || "center";
+  }
+  for (const item of $$("[data-layout-item]")) {
+    item.dataset.depthBehind = String(Boolean(settings.foregroundBehindWidgets?.includes(item.dataset.layoutItem)));
+  }
+  const show = (active) => {
+    layer.hidden = !active;
+    document.body.classList.toggle("foreground-active", active);
+    scheduleWidgetLayout();
+  };
+  if (!source) {
+    foregroundLoadGeneration++;
+    foregroundLoadingSource = "";
+    foregroundLoadingPromise = null;
+    layer.style.backgroundImage = "";
+    if (shadeLayer) { shadeLayer.style.webkitMaskImage = ""; shadeLayer.style.maskImage = ""; }
+    if (foregroundObjectUrl) URL.revokeObjectURL(foregroundObjectUrl);
+    foregroundObjectUrl = foregroundObjectSource = "";
+    show(false);
+    return;
+  }
+  if (foregroundObjectSource === source) { show(true); return; }
+  if (foregroundLoadingSource === source && foregroundLoadingPromise) return;
+  // Hide the old profile's cutout while a replacement is decoding.
+  show(false);
+  const generation = ++foregroundLoadGeneration;
+  foregroundLoadingSource = source;
+  foregroundLoadingPromise = (async () => {
+    let objectUrl = "";
+    try {
+      const response = await fetch(source);
+      if (!response.ok) throw new Error("Не удалось открыть передний план");
+      objectUrl = URL.createObjectURL(await response.blob());
+      const image = new Image(); image.src = objectUrl;
+      await image.decode();
+      if (generation !== foregroundLoadGeneration || !settings.foregroundEnabled || settings.customForeground !== source) return;
+      if (foregroundObjectUrl) URL.revokeObjectURL(foregroundObjectUrl);
+      foregroundObjectUrl = objectUrl;
+      foregroundObjectSource = source;
+      objectUrl = "";
+      layer.style.backgroundImage = `url("${foregroundObjectUrl}")`;
+      if (shadeLayer) {
+        shadeLayer.style.webkitMaskImage = `url("${foregroundObjectUrl}")`;
+        shadeLayer.style.maskImage = `url("${foregroundObjectUrl}")`;
+      }
+      show(true);
+    } catch {
+      if (generation === foregroundLoadGeneration) showToast("Не удалось открыть передний план. Выбери PNG ещё раз.");
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (generation === foregroundLoadGeneration) { foregroundLoadingSource = ""; foregroundLoadingPromise = null; }
+    }
+  })();
 }
 
 function wallpaperDaylight(now) {
@@ -1869,10 +2004,13 @@ function renderAppearanceSettings(content) {
 }
 
 async function commitMediaSettings(patch, message) {
+  const sourceProfile = settings.activeProfileId;
   const previous = Object.fromEntries(Object.keys(patch).map(key => [key, settings[key]]));
   Object.assign(settings, patch);
   renderAppearance();
-  if (!await saveSettings({ includeMedia: true })) {
+  const saved = await saveSettings({ includeMedia: true });
+  if (settings.activeProfileId !== sourceProfile) return saved;
+  if (!saved) {
     for (const [key, value] of Object.entries(previous)) {
       if (sameValue(settings[key], patch[key])) settings[key] = value;
     }
@@ -1975,6 +2113,68 @@ function renderBackgroundSettings(content) {
   });
   wallpaperSection.append(makeRow("Освещение по времени суток", "Утром фон светлее, вечером мягче.", daylight.label));
   content.append(wallpaperSection);
+
+  const depth = makeSection("Глубина обоев");
+  depth.append(el("p", "setting-help", "Загрузи прозрачный PNG с персонажем, веткой или другим передним планом. Для точного совмещения сохрани размер холста исходных обоев: кадрирование, масштаб и параллакс у слоёв общие."));
+  const foregroundFile = document.createElement("input");
+  foregroundFile.type = "file"; foregroundFile.accept = "image/png"; foregroundFile.hidden = true;
+  foregroundFile.id = "foregroundFile";
+  const foregroundUpload = el("button", "drawer-button", settings.customForeground ? "Заменить PNG" : "Выбрать прозрачный PNG");
+  foregroundUpload.type = "button"; foregroundUpload.id = "uploadForeground";
+  foregroundUpload.addEventListener("click", () => foregroundFile.click());
+  foregroundFile.addEventListener("change", async () => {
+    const file = foregroundFile.files?.[0];
+    if (!file) return;
+    const sourceProfile = settings.activeProfileId;
+    foregroundUpload.disabled = true;
+    foregroundUpload.textContent = "Проверяем PNG…";
+    try {
+      const customForeground = await prepareForeground(file);
+      if (settings.activeProfileId !== sourceProfile) { showToast("Профиль изменился. Выбери PNG ещё раз."); return; }
+      await commitMediaSettings({ customForeground, foregroundEnabled: true }, "Передний план установлен");
+    } catch (error) { showToast(error.message || "Не удалось открыть PNG"); }
+    finally {
+      foregroundFile.value = "";
+      foregroundUpload.disabled = false;
+      foregroundUpload.textContent = settings.customForeground ? "Заменить PNG" : "Выбрать прозрачный PNG";
+    }
+  });
+  const foregroundClear = el("button", "drawer-button", "Удалить передний план");
+  foregroundClear.type = "button"; foregroundClear.id = "clearForeground";
+  foregroundClear.disabled = !settings.customForeground;
+  foregroundClear.addEventListener("click", () => commitMediaSettings({ customForeground: "", foregroundEnabled: false }, "Передний план удалён"));
+  const foregroundButtons = el("div", "button-row");
+  foregroundButtons.append(foregroundUpload, foregroundClear, foregroundFile);
+  depth.append(el("p", "setting-help", "PNG до 8 МБ. Хранится локально в текущем профиле; выключение сохраняет файл."), foregroundButtons);
+  if (settings.customForeground) {
+    const foregroundPreview = el("div", "foreground-preview");
+    const image = document.createElement("img");
+    image.src = settings.customForeground; image.alt = "";
+    foregroundPreview.setAttribute("aria-label", "Прозрачный передний план");
+    foregroundPreview.append(image); depth.append(foregroundPreview);
+  }
+  const foregroundToggle = makeToggle(settings.foregroundEnabled, "Глубина обоев");
+  foregroundToggle.input.id = "foregroundEnabled";
+  foregroundToggle.input.disabled = !settings.customForeground;
+  foregroundToggle.input.addEventListener("change", () => commitMediaSettings({ foregroundEnabled: foregroundToggle.input.checked }, "Глубина обоев обновлена"));
+  depth.append(makeRow("Включить передний план", "Можно временно выключить, сохранив PNG и порядок виджетов.", foregroundToggle.label));
+  const layers = el("details", "foreground-layers");
+  layers.open = Boolean(settings.customForeground);
+  layers.append(el("summary", "", "Порядок виджетов"));
+  layers.append(el("p", "setting-help", "За передним планом — PNG частично перекрывает виджет. При наведении, вводе и в конструкторе виджет поднимается выше. Пробел в конструкторе показывает итоговую глубину."));
+  for (const [key, name] of [["weather", "Погода"], ["bookmarks", "Закладки"], ["date", "Дата"], ["clock", "Часы"], ["search", "Поиск"], ["tools", "Профили и инструменты"]]) {
+    const select = makeSelect([["front", "Поверх переднего плана"], ["behind", "За передним планом"]], settings.foregroundBehindWidgets.includes(key) ? "behind" : "front");
+    select.id = `foregroundLayer-${key}`;
+    select.disabled = !settings.customForeground;
+    select.setAttribute("aria-label", `${name}: положение относительно переднего плана`);
+    select.addEventListener("change", () => {
+      const behind = settings.foregroundBehindWidgets.filter(item => item !== key);
+      if (select.value === "behind") behind.push(key);
+      commitMediaSettings({ foregroundBehindWidgets: behind }, "Порядок виджетов сохранён");
+    });
+    layers.append(makeRow(name, "", select));
+  }
+  depth.append(layers); content.append(depth);
 
   const motionSection = makeSection("Видео и движение");
   const parallax = makeToggle(settings.parallaxEnabled, "Включить лёгкий параллакс");
@@ -2188,6 +2388,8 @@ function normalizeImportedSettings(source) {
   }), "bookmarks");
   const image = typeof input.customWallpaper === "string" && /^data:image\/(png|jpeg|webp);base64,/i.test(input.customWallpaper) && input.customWallpaper.length <= 12_000_000
     ? input.customWallpaper : "";
+  const foreground = typeof input.customForeground === "string" && /^data:image\/png;base64,/i.test(input.customForeground) && input.customForeground.length <= 12_000_000
+    ? input.customForeground : "";
   const video = typeof input.customVideo === "string" && /^data:video\/(mp4|webm);base64,/i.test(input.customVideo) && input.customVideo.length <= 22_000_000
     ? input.customVideo : "";
   const clamp = (value, min, max, fallback) => {
@@ -2206,6 +2408,7 @@ function normalizeImportedSettings(source) {
     ambientSound: ["rain", "forest", "cafe", "wind"].includes(input.ambientSound) ? input.ambientSound : "rain",
     ambientVolume: clamp(input.ambientVolume, 0, 100, 35),
     ambientSleepMinutes: [0, 15, 30, 60, 120].includes(Number(input.ambientSleepMinutes)) ? Number(input.ambientSleepMinutes) : 0,
+    game2048: globalThis.Yunagi2048Core?.normalize(input.game2048) || structuredClone(DEFAULTS.game2048),
     bookmarks,
     engine: Object.hasOwn(ENGINES, input.engine) ? input.engine : DEFAULTS.engine,
     city: String(input.city || DEFAULTS.city).trim().slice(0, 70) || DEFAULTS.city,
@@ -2233,6 +2436,11 @@ function normalizeImportedSettings(source) {
     daylightWallpaper: input.daylightWallpaper !== false,
     idleClockDelay: [0, 30, 60, 120, 300, 600].includes(Number(input.idleClockDelay)) ? Number(input.idleClockDelay) : DEFAULTS.idleClockDelay,
     customWallpaper: image,
+    customForeground: foreground,
+    foregroundEnabled: Boolean(input.foregroundEnabled && foreground),
+    foregroundBehindWidgets: Array.isArray(input.foregroundBehindWidgets)
+      ? [...new Set(input.foregroundBehindWidgets.filter(key => Object.hasOwn(WIDGET_LAYOUT_DEFAULTS, key)))]
+      : [...DEFAULTS.foregroundBehindWidgets],
     customVideo: video,
     hasCustomVideo: Boolean(video),
     videoEnabled: Boolean(input.videoEnabled && video),
@@ -2754,7 +2962,7 @@ function syncSnowSurfaces(force = false) {
   if (!force && now - snowSurfaceTime < 200) return;
   snowSurfaceTime = now;
   const focus = document.body.classList.contains("focus-mode");
-  const selectors = focus ? ["#focusPanel"] : ['[data-layout-item="weather"]', '[data-layout-item="bookmarks"]', '[data-layout-item="date"]', '[data-layout-item="clock"]', '.search-area .search-box'];
+  const selectors = focus ? ["#focusPanel"] : ['[data-layout-item="weather"]', '[data-layout-item="bookmarks"]', '[data-layout-item="date"]', '[data-layout-item="clock"]', '.search-area .search-box', '[data-layout-item="tools"]'];
   const surfaces = [];
   for (const selector of selectors) {
     const item = $(selector);
@@ -2833,7 +3041,12 @@ function drawSnowflakes(delta, stationary = false) {
       flake.y += flake.speed * (1 + Math.sin(flake.phase * .8) * (.08 + flake.depth * .1)) * delta;
       flake.x += (Math.sin(flake.phase) * flake.drift + wind * (.25 + flake.depth * 1.3)) * delta;
       if (flake.depth >= .42) flake.rotation += flake.rotationSpeed * delta;
-      if (canDeposit) landed = snowDrifts.deposit(previousX, previousY, flake.y, flake.size, flake.x);
+      if (canDeposit) landed = snowDrifts.deposit(previousX, previousY, flake.y, flake.size, flake.x, null, null, flake.size * .25);
+      if (landed) {
+        flake.y = -flake.spriteSide;
+        flake.x = Math.random() * width;
+        continue;
+      }
       if (flake.y > height + flake.size) { flake.y = -flake.size; flake.x = Math.random() * width; }
       if (flake.x > width + flake.spriteSide) flake.x = -flake.spriteSide;
       if (flake.x < -flake.spriteSide) flake.x = width + flake.spriteSide;
@@ -2851,7 +3064,6 @@ function drawSnowflakes(delta, stationary = false) {
       snowContext.drawImage(flake.sprite, -halfSide, -halfSide, flake.spriteSide, flake.spriteSide);
       snowContext.restore();
     }
-    if (landed) { flake.y = -flake.spriteSide; flake.x = Math.random() * width; }
   }
   snowContext.globalAlpha = 1;
   snowDrifts?.draw(stationary || document.body?.classList.contains("drawer-open") ? 0 : delta, wind);
@@ -3125,6 +3337,7 @@ async function initializeApp() {
   await globalThis.YunagiFeatures?.init();
   globalThis.YunagiLayouts?.init();
   globalThis.YunagiSearch?.init();
+  globalThis.Yunagi2048?.init();
   initializeSnowEffect();
   updateTheme();
   resetIdleTimer(true);

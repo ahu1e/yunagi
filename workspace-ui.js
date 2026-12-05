@@ -7,6 +7,7 @@
   let ready = false, state = null, mode = "pomodoro", view = "timer", busy = false, pageNumber = 0, fallbackStore, trackerClient, ambient, paletteItems = [], connection = "preview";
   let lastCompletion = "", lastTimer = "";
   let notificationPermission = false;
+  let profileMenuIndex = -1, profileTypeahead = "", profileTypeaheadAt = 0;
   const clock = ms => { const seconds = Math.max(0, Math.ceil(ms / 1000)); const h = Math.floor(seconds / 3600); return (h ? String(h).padStart(2, "0") + ":" : "") + String(Math.floor(seconds / 60) % 60).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0"); };
   const duration = ms => { const minutes = Math.floor(ms / 60000); return minutes >= 60 ? `${Math.floor(minutes / 60)} ч ${minutes % 60} мин` : `${minutes} мин`; };
   const profile = () => settings.profiles.find(p => p.id === settings.activeProfileId) || settings.profiles[0];
@@ -58,6 +59,92 @@
     const select = q("#profileSwitcher"), value = settings.activeProfileId;
     select.replaceChildren(...settings.profiles.map(p => option(p.id, p.name)));
     select.value = value;
+    const current = profile();
+    q("#profileSwitcherName").textContent = current.name;
+    q("#profileSwitcherButton").setAttribute("aria-label", `Активный профиль: ${current.name}`);
+    closeProfileMenu();
+    const menu = q("#profileMenu"); menu.replaceChildren();
+    settings.profiles.forEach((p, index) => {
+      const item = node("button", "profile-menu-option"); item.type = "button"; item.tabIndex = -1;
+      item.id = `profile-option-${p.id}`; item.dataset.profileId = p.id;
+      item.setAttribute("role", "option"); item.setAttribute("aria-selected", String(p.id === value));
+      const check = node("span", "profile-menu-check", "✓"); check.setAttribute("aria-hidden", "true");
+      item.append(node("span", "", p.name), check);
+      item.addEventListener("pointerdown", event => event.preventDefault());
+      item.addEventListener("pointermove", () => setProfileMenuIndex(index));
+      item.addEventListener("click", guarded(() => switchProfile(p.id)));
+      menu.append(item);
+    });
+  }
+  function closeProfileMenu() {
+    q("#profileMenu").hidden = true;
+    const button = q("#profileSwitcherButton");
+    button.setAttribute("aria-expanded", "false"); button.removeAttribute("aria-activedescendant");
+    profileMenuIndex = -1; profileTypeahead = "";
+  }
+  function setProfileMenuIndex(index) {
+    const items = qa("#profileMenu [role='option']");
+    profileMenuIndex = Math.max(0, Math.min(items.length - 1, index));
+    items.forEach((item, i) => item.classList.toggle("is-active", i === profileMenuIndex));
+    const active = items[profileMenuIndex];
+    if (active) {
+      q("#profileSwitcherButton").setAttribute("aria-activedescendant", active.id);
+      const menu = q("#profileMenu"), top = active.offsetTop, bottom = top + active.offsetHeight;
+      if (top < menu.scrollTop) menu.scrollTop = top;
+      else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+    }
+  }
+  function openProfileMenu(index = settings.profiles.findIndex(p => p.id === settings.activeProfileId)) {
+    if (q("#profileSwitcher").disabled || q(".workspace-tool-controls").inert || document.body.classList.contains("layout-editing")) return;
+    const menu = q("#profileMenu"), button = q("#profileSwitcherButton"), rect = button.getBoundingClientRect();
+    const width = Math.min(Math.max(188, rect.width), innerWidth - 24);
+    menu.style.setProperty("--profile-menu-width", `${width}px`);
+    const above = rect.top - 20, below = innerHeight - rect.bottom - 20;
+    const upwards = above > below;
+    const available = Math.max(42, Math.min(360, upwards ? above : below));
+    menu.style.setProperty("--profile-menu-height", `${available}px`);
+    menu.hidden = false;
+    const height = Math.min(menu.scrollHeight + 2, available);
+    menu.style.left = `${Math.max(12, Math.min(rect.left, innerWidth - width - 12))}px`;
+    menu.style.top = `${Math.max(12, upwards ? rect.top - 8 - height : rect.bottom + 8)}px`;
+    button.setAttribute("aria-expanded", "true");
+    setProfileMenuIndex(index);
+  }
+  async function switchProfile(id) {
+    const select = q("#profileSwitcher"), button = q("#profileSwitcherButton");
+    if (select.disabled) return;
+    if (id === settings.activeProfileId) { closeProfileMenu(); return; }
+    closeProfileMenu(); select.disabled = true;
+    button.setAttribute("aria-disabled", "true"); button.setAttribute("aria-busy", "true");
+    try { await YunagiProfiles.change("switch", { id }); }
+    finally {
+      select.disabled = false; button.removeAttribute("aria-disabled"); button.removeAttribute("aria-busy");
+      renderProfileSwitcher();
+    }
+  }
+  function profileMenuKey(event) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const open = !q("#profileMenu").hidden;
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      if (!open) openProfileMenu();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? settings.profiles.length - 1 : profileMenuIndex + (event.key === "ArrowDown" ? 1 : -1);
+      setProfileMenuIndex(next); return;
+    }
+    if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); closeProfileMenu(); return; }
+    if (event.key === "Tab") { closeProfileMenu(); return; }
+    if (event.key === "Enter" || event.key === " ") {
+      // Native button activation opens the menu; accepting an option is custom.
+      if (open) { event.preventDefault(); event.stopPropagation(); qa("#profileMenu [role='option']")[profileMenuIndex]?.click(); }
+      return;
+    }
+    if (event.key.length === 1 && /\S/u.test(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      const now = Date.now(); profileTypeahead = now - profileTypeaheadAt > 700 ? event.key : profileTypeahead + event.key; profileTypeaheadAt = now;
+      if (!open) openProfileMenu();
+      const index = settings.profiles.findIndex(p => p.name.toLocaleLowerCase("ru").startsWith(profileTypeahead.toLocaleLowerCase("ru")));
+      if (index >= 0) setProfileMenuIndex(index);
+    }
   }
   function renderProfiles() {
     const list = q("#profileList"); list.replaceChildren();
@@ -85,6 +172,7 @@
       { label: "История раскладок", kind: "Инструмент", action: () => globalThis.YunagiLayouts?.openHistory() },
       { label: "Включить / выключить фокус", kind: "Режим", action: () => toggleFocusMode() },
       { label: "Фоновые звуки", kind: "Инструмент", action: () => openSounds() },
+      { label: "2048 — сыграть партию", keywords: "игра game таймкиллер", kind: "Игра", action: () => globalThis.Yunagi2048?.open() },
       { label: "Профили — управление", kind: "Настройки", action: () => { renderProfiles(); show("profileDialog"); } },
       { label: "Добавить сайт в избранное", kind: "Действие", action: () => addBookmark() }
     ];
@@ -271,7 +359,13 @@
     ready = true;
     for (const dialog of qa(".workspace-dialog")) dialog.addEventListener("close", () => resetIdleTimer(true));
     on("#manageProfiles", "click", () => { renderProfiles(); show("profileDialog"); });
-    on("#profileSwitcher", "change", async () => { const select = q("#profileSwitcher"), id = select.value; select.disabled = true; try { await YunagiProfiles.change("switch", { id }); } finally { select.disabled = false; renderProfileSwitcher(); } });
+    on("#profileSwitcher", "change", () => switchProfile(q("#profileSwitcher").value));
+    on("#profileSwitcherButton", "click", () => { if (q("#profileMenu").hidden) openProfileMenu(); else closeProfileMenu(); });
+    on("#profileSwitcherButton", "keydown", profileMenuKey);
+    document.addEventListener("pointerdown", event => { if (!q("#profileMenu").contains(event.target) && !q("#profileSwitcherButton").contains(event.target)) closeProfileMenu(); });
+    document.addEventListener("focusin", event => { if (!q("#profileMenu").contains(event.target) && event.target !== q("#profileSwitcherButton")) closeProfileMenu(); });
+    window.addEventListener("resize", closeProfileMenu);
+    window.addEventListener("blur", closeProfileMenu);
     on("#createProfileForm", "submit", async event => { event.preventDefault(); const name = q("#newProfileName").value; await YunagiProfiles.change("create", { name }); q("#newProfileName").value = ""; showToast("Копия профиля создана"); });
     on("#openCommands", "click", openCommands); on("#openTracker", "click", openTracker); on("#openSounds", "click", openSounds);
     on("#trackerReconnect", "click", () => request());

@@ -9,6 +9,7 @@ assert.equal(snow.deposit(900,80,120,5),false);
 assert.equal(snow.deposit(140,150,180,5),false,'flakes below a ledge do not land upwards');
 for(let n=0;n<1000;n++)snow.deposit(140,0,500,12);
 assert.ok([...snow.surfaces.get('upper').heights].every(h=>h<=14));
+snow.spills.length=0; // Isolate brushing from natural overflow, covered below.
 const original=Array.from(snow.surfaces.get('upper').heights), centerMass=mass('upper'), lower=mass('lower');
 snow.brush(125,96,0);snow.brush(150,96,40);snow.brush(130,96,80);snow.brush(135,88,120);
 assert.ok(Math.abs(mass('upper')-centerMass)<.0001,'stirring in the middle preserves snow mass');
@@ -123,3 +124,63 @@ assert.ok(landing.debris.length > 1, 'the stream releases several successive fra
 assert.ok(Math.abs(landing.debris.reduce((sum, p) => sum + p.volume, 0) - 8) < .0001,
   'the stream transfers its volume to the falling fragments');
 console.log('PASS: accumulation requires impacts and a snow stream breaks into falling fragments');
+
+const contactSize = new SnowDrifts(null);
+contactSize.resize(800,600);
+contactSize.sync([{key:'sized',x:100,y:100,width:200}]);
+assert.equal(contactSize.deposit(200,97,99,8),false,'a center still above the rim has not crossed it');
+assert.equal(contactSize.deposit(200,97,99,8,200,null,null,2),true,'the visible bottom of a large flake contacts the rim first');
+assert.equal(contactSize.deposit(200,120,150,8,200,null,null,2),false,'a large flake already below the bank cannot land upwards');
+
+const overflow = new SnowDrifts(null);
+overflow.resize(800,600);
+overflow.sync([{key:'bank',x:100,y:150,width:200}]);
+const full = overflow.surfaces.get('bank');
+const bankVolume=()=>full.heights.reduce((total,height)=>total+height,0);
+full.heights.set(full.caps);
+full.heights[5]=0;
+const beforeSpread=bankVolume();
+assert.equal(overflow.deposit(200,100,160,8,200,null,4),true);
+assert.ok(Math.abs(bankVolume()-beforeSpread-4)<.0001,'a saturated impact patch spreads into nearby free bank capacity');
+assert.equal(overflow.spills.length,0,'partly filled ledges retain the incoming snow');
+full.heights.set(full.caps);
+const beforeOverflow=bankVolume();
+assert.equal(overflow.deposit(full.x+full.width-10,100,160,8,full.x+full.width-10,null,7),true);
+assert.ok(Math.abs(bankVolume()-beforeOverflow)<.0001,'saturated banks stay within their capacity');
+assert.ok(Math.abs(overflow.spills.reduce((total,spill)=>total+spill.volume,0)-7)<.0001,'fresh snow falls over the rim instead of disappearing');
+assert.equal(overflow.spills[0].direction,1,'overflow takes the nearest edge');
+assert.ok([...full.heights].every((height,index)=>height<=full.caps[index]+.00001));
+console.log('PASS: visible flake contact, full-bank redistribution and volume-preserving edge overflow');
+
+for (const direction of [-1,1]) {
+  const avalanche = new SnowDrifts(null);
+  avalanche.resize(800,600);
+  avalanche.sync([{key:'edge',x:100,y:150,width:200}]);
+  const ledge = avalanche.surfaces.get('edge');
+  ledge.heights.set(ledge.caps);
+  const stop=ledge.x+(direction>0?ledge.width-9:9);
+  avalanche.brush(stop-direction*24,146,0);
+  avalanche.brush(stop,146,40);
+  assert.equal(avalanche.spills.length,0,'the cursor stops inside the rim instead of pushing snow beyond it');
+  const volume=()=>ledge.heights.reduce((sum,height)=>sum+height,0);
+  const before=volume();
+  avalanche.forgetPointer();
+  avalanche.step(1);
+  assert.ok(volume()<before,'an overpacked rim keeps falling after the cursor is released');
+  assert.equal(avalanche.spills.length,1);
+  assert.equal(avalanche.spills[0].direction,direction,'an edge avalanche falls over that same rim');
+  assert.ok(Math.abs(volume()+avalanche.spills[0].volume-before)<.0001,'edge settling transfers its mass into the stream');
+}
+const still = new SnowDrifts(null);
+still.resize(800,600);still.sync([{key:'stable',x:100,y:150,width:200}]);
+const stable = still.surfaces.get('stable');stable.heights.set(stable.caps);
+const stableVolume=()=>stable.heights.reduce((sum,height)=>sum+height,0);
+const fullNaturalVolume=stableVolume();
+for (let frame=0;frame<30;frame++)still.step(1);
+assert.ok(Math.abs(stableVolume()-fullNaturalVolume)<.0001,'untouched banks do not spontaneously slide off');
+assert.equal(still.spills.length,0);
+stable.heights.fill(0);stable.heights[Math.floor(stable.heights.length/2)]=24;
+for(let frame=0;frame<30;frame++)still.step(1);
+assert.ok(Math.abs(stableVolume()-24)<.0001,'a centered cursor mound settles without shedding snow');
+assert.equal(still.spills.length,0);
+console.log('PASS: pushed rim piles slide after release in either direction; natural and centered banks keep their mass');

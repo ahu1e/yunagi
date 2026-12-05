@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 let seed=917;const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
-const ctx={scale(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},fillRect(){},createRadialGradient:()=>({addColorStop(){}}),clearRect(){},save(){},restore(){},translate(){},rotations:0,rotate(){this.rotations++},drawImage(){}};
+const ctx={scale(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},fillRect(){},createRadialGradient:()=>({addColorStop(){}}),clearRect(){},save(){},restore(){},translate(){},rotations:0,draws:0,rotate(){this.rotations++},drawImage(){this.draws++}};
 const context={assert,console,structuredClone,Math:math,setTimeout:()=>0,clearTimeout(){},window:{innerWidth:3840,innerHeight:2160,matchMedia:()=>({matches:false})},document:{createElement:()=>({getContext:()=>ctx})},ctx};vm.createContext(context);
 const source=fs.readFileSync('newtab.js','utf8').replace(/init\(\);\s*$/,'');
 vm.runInContext(source+`
@@ -35,5 +35,17 @@ for(let frame=0;frame<720;frame++)drawSnowflakes(1);
 assert.ok(snowflakes.every(f=>[f.x,f.y,f.phase,f.rotation].every(Number.isFinite)),'motion remains finite');
 assert.ok(snowflakes.every(f=>f.x>=-f.spriteSide&&f.x<=window.innerWidth+f.spriteSide),'wind wraps in both directions');
 assert.ok(ctx.globalAlpha>=0&&ctx.globalAlpha<=1);
+const previousDocumentBody=document.body;
+document.body={classList:{contains:()=>false}};
+globalThis.performance={now:()=>0};
+snowSurfaceTime=Infinity;
+snowDrifts={surfaces:new Map([['ledge',{}]]),draw(){},deposit(...args){
+  assert.ok(args[7]>0,'falling flakes sweep their visible contact radius');
+  return true;
+}};
+ctx.draws=0;drawSnowflakes(1);
+assert.equal(ctx.draws,0,'landed flakes are removed before drawing and never flash through a ledge');
+assert.ok(snowflakes.every(f=>f.y===-f.spriteSide),'contact immediately recycles a falling flake');
+snowDrifts=null;document.body=previousDocumentBody;
 console.log('PASS: snowfall depth, cached textures, size/speed separation, stationary mode and stable wind');
 `,context);

@@ -14,6 +14,7 @@
     <link rel="preconnect" href="https://geocoding-api.open-meteo.com" crossorigin>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="workspace.css">
+    <link rel="stylesheet" href="game2048.css">
   </head>
   <body class="page-enter">
     <div class="wallpaper" aria-hidden="true"></div>
@@ -24,6 +25,7 @@
     <canvas class="snow-drift-canvas" id="snowDriftCanvas" aria-hidden="true"></canvas>
 
     <main class="canvas">
+      <div class="wallpaper-foreground" id="wallpaperForeground" hidden aria-hidden="true"><div class="wallpaper-foreground-shade"></div></div>
       <div class="layout-guide layout-guide-x" id="layoutGuideX" hidden aria-hidden="true"></div>
       <div class="layout-guide layout-guide-y" id="layoutGuideY" hidden aria-hidden="true"></div>
       <section class="left-stack" id="leftStack" aria-label="Погода и закладки">
@@ -58,7 +60,7 @@
       <section class="search-area" data-layout-item="search" aria-label="Поиск">
         <form class="glass search-box" data-glass-lens id="searchForm" autocomplete="off">
           <span class="search-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m16 16 4.2 4.2"></path></svg></span>
-          <input id="searchInput" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="smartSearchResults" placeholder="Сайты, поиск, 25 × 4 или таймер 15…" aria-label="Поисковый запрос" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <input id="searchInput" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="smartSearchResults" aria-label="Поисковый запрос" autocomplete="off" autocapitalize="none" spellcheck="false">
           <button class="engine-button" id="engineButton" type="button" aria-label="Выбрать поисковую систему" title="Поисковая система">G</button>
           <button class="search-hint" type="submit" aria-label="Выполнить поиск">↵</button>
         </form>
@@ -123,15 +125,18 @@
       </a>
       <div class="workspace-tools glass glass-panel" data-layout-item="tools" role="group" aria-label="Профили и инструменты">
         <div class="workspace-tool-controls">
-          <select id="profileSwitcher" aria-label="Активный профиль"></select>
+          <select id="profileSwitcher" aria-label="Активный профиль" aria-hidden="true" tabindex="-1"></select>
+          <button class="profile-switcher-button" id="profileSwitcherButton" type="button" role="combobox" aria-label="Активный профиль" aria-haspopup="listbox" aria-controls="profileMenu" aria-expanded="false"><span id="profileSwitcherName">Личное</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
           <button id="manageProfiles" type="button" aria-label="Настроить профили" title="Профили">⚙</button>
           <button id="openCommands" type="button" aria-label="Быстрые команды — Ctrl+K" title="Быстрые команды · Ctrl+K"><span aria-hidden="true">⌘ K</span></button>
           <button id="openTracker" type="button" aria-label="Открыть таймер и трекер"><span aria-hidden="true">◷</span> <span id="trackerPill">Трекер</span></button>
+          <button id="open2048" type="button" aria-label="Открыть игру 2048"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x="1.5" y="1.5" width="5" height="5" rx="1.2"/><rect x="9.5" y="1.5" width="5" height="5" rx="1.2"/><rect x="1.5" y="9.5" width="5" height="5" rx="1.2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2"/></svg><span>2048</span></button>
           <button id="openSounds" type="button" aria-label="Фоновые звуки" aria-pressed="false"><span aria-hidden="true">♫</span><span class="tool-label" id="soundPill">Звуки</span></button>
         </div>
       </div>
     </main>
 
+    <div class="profile-menu glass glass-panel" id="profileMenu" role="listbox" aria-label="Профили" hidden></div>
     <div class="toast glass glass-panel" id="toast" role="status" aria-live="polite" inert></div>
     <dialog class="weather-panel glass glass-panel" data-glass-lens id="weatherPanel" aria-hidden="true" aria-labelledby="weatherDialogTitle"></dialog>
     <div class="drawer-scrim" id="drawerScrim"></div>
@@ -222,6 +227,31 @@
       </section>
     </dialog>
 
+    <dialog class="workspace-dialog game2048-dialog glass glass-panel" id="game2048Dialog" aria-labelledby="game2048Title" aria-describedby="game2048Intro" data-busy="false">
+      <header class="game2048-header">
+        <div><p class="workspace-kicker">МАЛЕНЬКАЯ ПАУЗА</p><h1 id="game2048Title">2048<span class="game2048-title-dot" aria-hidden="true">.</span></h1></div>
+        <dl class="game2048-scores"><div><dt>СЧЁТ</dt><dd id="game2048Score">0</dd></div><div><dt>РЕКОРД</dt><dd id="game2048Best">0</dd></div></dl>
+        <form method="dialog"><button class="workspace-close" id="game2048Close" aria-label="Закрыть игру 2048">×</button></form>
+      </header>
+      <p class="game2048-intro" id="game2048Intro">Соединяй одинаковое. Найди свой ритм.</p>
+      <div class="game2048-board" id="game2048Board" role="group" tabindex="0" aria-label="Игровое поле 2048" aria-describedby="game2048Hint game2048BoardSummary" data-state="playing">
+        <div class="game2048-cells" id="game2048Cells" aria-hidden="true"></div>
+        <div class="game2048-tiles" id="game2048Tiles" aria-hidden="true"></div>
+        <div class="game2048-overlay" id="game2048Overlay" hidden>
+          <span class="game2048-overlay-mark" id="game2048OverlayMark" aria-hidden="true">2048</span>
+          <h2 id="game2048OverlayTitle">Вот и 2048.</h2>
+          <p id="game2048OverlayText">Можно остановиться на красивом. А можно продолжить.</p>
+          <button class="drawer-button primary" id="game2048Continue" type="button">Продолжить игру</button>
+          <button class="game2048-text-button" id="game2048Retry" type="button">Ещё партия</button>
+        </div>
+      </div>
+      <p class="game2048-sr-only" id="game2048BoardSummary"></p>
+      <div class="game2048-actions"><button class="drawer-button" id="game2048Undo" type="button" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5 3 9l4 4M3 9h9a5 5 0 0 1 0 10" transform="translate(0 -2)"/></svg>Назад</button><button class="drawer-button primary" id="game2048New" type="button">Новая игра</button></div>
+      <div class="game2048-directions" role="group" aria-label="Направление хода"><button type="button" data-game2048-direction="left" aria-label="Сдвинуть влево">←</button><button type="button" data-game2048-direction="up" aria-label="Сдвинуть вверх">↑</button><button type="button" data-game2048-direction="down" aria-label="Сдвинуть вниз">↓</button><button type="button" data-game2048-direction="right" aria-label="Сдвинуть вправо">→</button></div>
+      <p class="game2048-hint" id="game2048Hint">Стрелки или WASD · свайп по полю</p>
+      <p class="game2048-status" id="game2048Status" role="status" aria-live="polite" aria-atomic="true"></p>
+    </dialog>
+
     <dialog class="workspace-dialog" id="layoutHistoryDialog" aria-labelledby="layoutHistoryTitle">
       <header class="workspace-header"><div><p class="workspace-kicker">КОНСТРУКТОР</p><h1 id="layoutHistoryTitle" tabindex="-1">История раскладок</h1></div><button class="workspace-close" id="closeLayoutHistory" type="button" aria-label="Закрыть историю раскладок">×</button></header>
       <p class="workspace-help" id="layoutWindowLabel"></p>
@@ -240,6 +270,8 @@
     <script src="profiles.js"></script>
     <script src="ambient-audio.js"></script>
     <script src="workspace-ui.js"></script>
+    <script src="game2048-core.js"></script>
+    <script src="game2048-ui.js"></script>
     <script src="snow-drifts.js"></script>
     <script src="liquid-glass.js"></script>
     <script src="newtab.js"></script>

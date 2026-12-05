@@ -34,6 +34,93 @@ body.layout-preview [data-layout-item] :is(.layout-drag-handle, .layout-resize-h
 .workspace-tools button[aria-pressed="true"] { color: #d4e9d8; background: rgba(162,201,175,.12); }
 body.idle-mode .workspace-tools { visibility: hidden; pointer-events: none; }
 body[data-layout-mode] .workspace-tools { z-index: 4; }
+/* Depth is opt-in; ordinary layouts retain their existing stacking order. */
+body.foreground-active[data-layout-mode] [data-layout-item] { z-index: 6; }
+body.foreground-active[data-layout-mode] [data-layout-item][data-depth-behind="true"] { z-index: 1; }
+body.foreground-active[data-layout-mode="stack"] #leftStack {
+  z-index: auto;
+  top: var(--depth-stack-top, var(--gutter-y));
+  transform: none;
+}
+body.foreground-active:not(.layout-preview) [data-layout-item]:focus-within { z-index: 12; }
+@media (hover: hover) {
+  body.foreground-active:not(.layout-editing) [data-layout-item][data-depth-behind="true"]:hover { z-index: 9; }
+}
+body.foreground-active :is(.tab-controls, .focus-panel, .idle-overlay) { z-index: 10; }
+body.foreground-active .brand-mark { z-index: 6; }
+body.foreground-active.layout-editing:not(.layout-preview) [data-layout-item] { z-index: 7; }
+body.foreground-active.layout-editing:not(.layout-preview) [data-layout-item].is-layout-active { z-index: 8; }
+body.foreground-active.layout-editing .canvas::before { z-index: 6; }
+body.foreground-active.layout-editing .layout-guide { z-index: 9; }
+/* Space reveals the saved depth even while an editor handle has focus. */
+body.foreground-active.layout-preview [data-layout-item][data-depth-behind="true"] { z-index: 1; }
+.foreground-preview {
+  height: 120px;
+  margin: 16px 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: repeating-conic-gradient(rgba(255,255,255,.08) 0 25%, rgba(0,0,0,.08) 0 50%) 0 / 20px 20px;
+}
+.foreground-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.foreground-layers { margin-top: 12px; }
+/* Keep the native value bridge out of pointer and keyboard navigation. */
+#profileSwitcher {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: -1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  pointer-events: none;
+}
+.workspace-tool-controls .profile-switcher-button {
+  justify-content: space-between;
+  width: 118px;
+  gap: 8px;
+  text-align: left;
+}
+.profile-switcher-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-switcher-button > svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.profile-switcher-button[aria-expanded="true"] { background: rgba(255,255,255,.1); }
+.profile-switcher-button[aria-disabled="true"] { opacity: .5; cursor: progress; }
+.profile-menu {
+  position: fixed;
+  z-index: 30;
+  left: 12px;
+  top: 12px;
+  width: var(--profile-menu-width, 188px);
+  max-height: var(--profile-menu-height, 280px);
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 17px;
+}
+.profile-menu[hidden] { display: none; }
+.profile-menu-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-menu-option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-menu-option:hover, .profile-menu-option.is-active { background: rgba(255,255,255,.11); }
+.profile-menu-option[aria-selected="true"] { color: var(--accent); }
+.profile-menu-option .profile-menu-check { flex: none; width: 15px; visibility: hidden; }
+.profile-menu-option[aria-selected="true"] .profile-menu-check { visibility: visible; }
 body[data-layout-mode]:not([data-layout-mode="custom"]) .workspace-tools { position: fixed; left: 50% !important; top: auto !important; bottom: 26px !important; width: max-content !important; height: auto !important; min-height: 0 !important; transform: translateX(-50%); }
 .workspace-dialog { box-sizing: border-box; width: min(640px,calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: calc(100dvh - 48px); margin: auto; padding: 26px; border-radius: 24px; border: 1px solid rgba(255,255,255,.23); color: #f2f0eb; background: rgba(32,35,40,.96); box-shadow: 0 22px 90px #0007; color-scheme: dark; font: inherit; overflow: auto; }
 .workspace-dialog::backdrop { background: rgba(8,10,14,.46); backdrop-filter: blur(9px); overflow: hidden; overscroll-behavior: contain; }
@@ -129,6 +216,7 @@ body[data-layout-mode]:not([data-layout-mode="custom"]) .workspace-tools { posit
   .workspace-tool-controls { gap: 1px; }
   .workspace-tool-controls button, .workspace-tool-controls select { padding: 5px 8px; }
   .workspace-tools select { width: 105px; }
+  .workspace-tool-controls .profile-switcher-button { width: 105px; }
   .workspace-tools .tool-label { display: none; }
   .workspace-dialog { padding: 20px; max-height: calc(100dvh - 24px); border-radius: 20px; }
   .workspace-header h1 { font-size: 23px; }
@@ -141,6 +229,7 @@ body[data-layout-mode]:not([data-layout-mode="custom"]) .workspace-tools { posit
 }
 @media (max-width: 390px) {
   .workspace-tools select { width: 92px; }
+  .workspace-tool-controls .profile-switcher-button { width: 92px; }
   .workspace-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); padding: 17px; }
   .workspace-form-row { flex-wrap: wrap; }
   .workspace-form-row .workspace-field { flex-basis: 100%; }

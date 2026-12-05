@@ -146,16 +146,40 @@ button { color: inherit; -webkit-tap-highlight-color: transparent; }
   transition: opacity .7s ease, transform .35s var(--ease);
 }
 .wallpaper-video.is-active { opacity: 1; }
-.parallax-enabled .wallpaper, .parallax-enabled .wallpaper-video { will-change: transform; }
+.parallax-enabled .wallpaper, .parallax-enabled .wallpaper-video,
+.parallax-enabled .wallpaper-foreground { will-change: transform; }
+
+/* The transparent cutout shares the wallpaper's crop and motion. Its parent is
+   the canvas so widgets can sit on either side without escaping modal layers. */
+.wallpaper-foreground {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+  background: transparent center / cover no-repeat;
+  transform: scale(var(--wallpaper-scale, 1)) translate3d(var(--parallax-x, 0px), var(--parallax-y, 0px), 0);
+  filter: brightness(calc(var(--wallpaper-brightness, .76) * var(--wallpaper-daylight, 1)));
+  transition: transform .35s var(--ease);
+}
+.wallpaper-foreground[hidden] { display: none; }
+.wallpaper-foreground-shade {
+  position: absolute;
+  inset: 0;
+  background: var(--wallpaper-shade-gradient);
+  -webkit-mask-size: cover;
+  -webkit-mask-repeat: no-repeat;
+  mask-size: cover;
+  mask-repeat: no-repeat;
+}
 
 /* Вуаль: верх чуть глубже, чтобы белый текст читался на светлых обоях */
-.wallpaper-shade {
-  z-index: -2;
-  background: linear-gradient(180deg,
+.wallpaper-shade, .wallpaper-foreground {
+  --wallpaper-shade-gradient: linear-gradient(180deg,
     rgba(12, 12, 12, .34) 0%,
     rgba(12, 12, 12, calc(var(--wallpaper-shade, .27) + .12)) 46%,
     rgba(10, 10, 10, calc(var(--wallpaper-shade, .27) + .24)) 100%);
 }
+.wallpaper-shade { z-index: -2; background: var(--wallpaper-shade-gradient); }
 .grain {
   z-index: -1;
   opacity: .06;
@@ -200,6 +224,7 @@ button { color: inherit; -webkit-tap-highlight-color: transparent; }
 body.page-enter .wallpaper,
 body.page-enter .wallpaper-shade         { animation: soft-in 1s var(--ease-appear) both; }
 body.page-enter .wallpaper-video.is-active { animation: soft-in 1s var(--ease-appear) both; }
+body.page-enter .wallpaper-foreground { animation: soft-in 1s var(--ease-appear) both; }
 
 body.page-enter [data-layout-item="weather"]  { animation: rise .95s var(--ease) 0s both; }
 body.page-enter [data-layout-item="date"]     { animation: rise .95s var(--ease) .07s both; }
@@ -217,6 +242,7 @@ body.page-enter .tab-controls                 { animation: rise .95s var(--ease)
 body.page-enter:not(.assets-ready) .wallpaper,
 body.page-enter:not(.assets-ready) .wallpaper-shade,
 body.page-enter:not(.assets-ready) .wallpaper-video.is-active,
+body.page-enter:not(.assets-ready) .wallpaper-foreground,
 body.page-enter:not(.assets-ready) [data-layout-item],
 body.page-enter:not(.assets-ready) .brand-mark,
 body.page-enter:not(.assets-ready) .tab-controls { animation-play-state: paused; }
@@ -1514,7 +1540,7 @@ body.layout-editing .bookmark-item { cursor: default; }
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
   }
-  .wallpaper, .wallpaper-video { transform: scale(var(--wallpaper-scale, 1)); }
+  .wallpaper, .wallpaper-video, .wallpaper-foreground { transform: scale(var(--wallpaper-scale, 1)); }
 }
 
 /* Visibility wins over layout, focus and responsive display rules. */
