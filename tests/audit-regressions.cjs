@@ -135,17 +135,19 @@ const {createBrowserFixture,root}=require('./browser-fixture.cjs');
         await page.evaluate(async({mode,count,scale})=>{
           await __notify({layoutMode:mode,widgetLayout:structuredClone(WIDGET_LAYOUT_DEFAULTS),widgetSizes:{...DEFAULTS.widgetSizes,bookmarks:scale},bookmarks:Array.from({length:count},(_,i)=>({id:'geometry-'+i,name:'Site '+i,url:'https://example.com/'+i,color:'#667a82',icon:''}))});
         },{mode,count,scale});await settle();
+        if(viewport.width===800 && mode==='free' && count===0 && scale===75) await page.locator('.bookmarks-card').hover();
         const geometry=await page.locator('.bookmarks-card').evaluate(el=>{
           el.scrollTop=el.scrollHeight;
           if(document.body.dataset.layoutMode==='stack') document.querySelector('#leftStack').scrollTop=document.querySelector('#leftStack').scrollHeight;
           const rect=el.getBoundingClientRect(),last=el.querySelector('.bookmark-item:last-child')?.getBoundingClientRect();
           const canvas=document.querySelector('.canvas'),style=getComputedStyle(canvas);
           const desiredTop=parseFloat(style.paddingTop)+(settings.widgetLayout.bookmarks.y-1)/12*(canvas.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom));
-          return {top:rect.top,bottom:rect.bottom,left:rect.left,right:rect.right,last:last?{top:last.top,bottom:last.bottom}:null,desiredTop,height:innerHeight,width:innerWidth};
+          return {top:rect.top,layoutTop:el.offsetTop,bottom:rect.bottom,left:rect.left,right:rect.right,last:last?{top:last.top,bottom:last.bottom}:null,desiredTop,height:innerHeight,width:innerWidth};
         });
         const label=JSON.stringify({viewport,mode,count,scale,geometry});
         assert.ok(geometry.bottom<=geometry.height+1 && geometry.left>=-1 && geometry.right<=geometry.width+1,'card fits '+label);
-        if(mode!=='stack') assert.ok(geometry.top>=geometry.desiredTop-1,'a long list does not pull the card above its selected position '+label);
+        // The deliberate hover translate (0 -3px) is not a grid-position change.
+        if(mode!=='stack') assert.ok(geometry.layoutTop>=geometry.desiredTop-1,'a long list does not pull the card above its selected position '+label);
         if(count) assert.ok(geometry.last.bottom<=geometry.height+1 && geometry.last.top>=Math.max(0,geometry.top)-1,'last bookmark is reachable '+label);
         if(count===24 && mode==='free' && scale===100) await page.screenshot({animations:'disabled',path:path.join(artifacts,`fixed-bookmarks-${viewport.width}.png`)});
       }

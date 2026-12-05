@@ -26,5 +26,6 @@ jobs:
           name: release-and-browser-screenshots
           path: |
             dist/
-            .test-artifacts/
+            .test-artifacts/*.png
+          include-hidden-files: true
           retention-days: 14
