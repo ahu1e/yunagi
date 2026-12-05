@@ -16,6 +16,7 @@ const { root, mockRemote } = require('./browser-fixture.cjs');
     const a = context.pages()[0] || await context.newPage(); await a.goto('chrome://newtab'); await ready(a);
     const id = await a.evaluate(() => chrome.runtime.id), url = `chrome-extension://${id}/newtab.html`;
     const b = await context.newPage(); await b.goto(url); await ready(b);
+    const toolbarHeight = (await a.locator('[data-layout-item="tools"]').boundingBox()).height;
     await a.click('#toggleLayoutEdit');
     await a.locator('[data-layout-item="tools"] .layout-drag-handle').focus();
     await a.keyboard.press('ArrowLeft'); await a.keyboard.press('Shift+ArrowRight');
@@ -23,6 +24,24 @@ const { root, mockRemote } = require('./browser-fixture.cjs');
     const toolsLayout = await a.evaluate(() => structuredClone(settings.widgetLayout.tools));
     await a.reload(); await ready(a);
     assert.deepEqual(await a.evaluate(() => settings.widgetLayout.tools), toolsLayout, 'toolbar position and size survive extension tab reload');
+    assert.equal((await a.locator('[data-layout-item="tools"]').boundingBox()).height, toolbarHeight, 'the compact toolbar survives extension tab reload');
+    // A wide and medium tab save geometry under the same native storage lock.
+    await b.setViewportSize({width:800,height:720});
+    await b.waitForFunction(()=>document.querySelector('#layoutWindowLabel').textContent.startsWith('Среднее'));
+    for (const page of [a,b]) { await page.click('#toggleLayoutEdit'); await page.evaluate(()=>saveQueue); }
+    await a.waitForFunction(()=>settings.layoutWorkspace.variants.medium);
+    await a.evaluate(()=>{window.__layoutLock=navigator.locks.request('yunagi-settings',()=>new Promise(resolve=>{window.__releaseLayout=resolve;}));});
+    await a.waitForFunction(()=>typeof __releaseLayout==='function');
+    const layoutWrites=[a.evaluate(()=>{settings.widgetLayout.weather.x=3;return saveSettings();}),b.evaluate(()=>{settings.widgetLayout.weather.x=7;return saveSettings();})];
+    await a.waitForFunction(async()=>(await navigator.locks.query()).pending.filter(lock=>lock.name==='yunagi-settings').length===2);
+    await a.evaluate(()=>__releaseLayout()); assert.deepEqual(await Promise.all(layoutWrites),[true,true]);
+    for (const page of [a,b]) { await page.click('#finishLayoutEdit'); await page.evaluate(()=>saveQueue); }
+    const layouts=await a.evaluate(async()=>(await chrome.storage.local.get('layoutWorkspace')).layoutWorkspace);
+    assert.equal(layouts.variants.wide.widgetLayout.weather.x,3); assert.equal(layouts.variants.medium.widgetLayout.weather.x,7);
+    assert.ok(layouts.history.some(point=>point.bucket==='wide') && layouts.history.some(point=>point.bucket==='medium'));
+    await Promise.all([a,b].map(async page=>{await page.reload();await ready(page);}));
+    assert.equal(await a.evaluate(()=>settings.widgetLayout.weather.x),3,'wide geometry survives another window saving and reloading');
+    assert.equal(await b.evaluate(()=>settings.widgetLayout.weather.x),7,'medium geometry survives another window saving and reloading');
     // Switching is queued first; the second tab's old-profile edit must go to its archive.
     await a.evaluate(() => { window.__heldLock = navigator.locks.request('yunagi-settings', () => new Promise(resolve => { window.__releaseLock = resolve; })); });
     await a.waitForFunction(() => typeof __releaseLock === 'function');
@@ -35,6 +54,8 @@ const { root, mockRemote } = require('./browser-fixture.cjs');
     assert.equal(await a.evaluate(async () => (await YunagiProfiles.snapshot('personal')).focusNote), 'Personal late write');
     await a.evaluate(() => YunagiProfiles.change('switch', { id: 'personal' }));
     await b.waitForFunction(() => settings.activeProfileId === 'personal' && settings.focusNote === 'Personal late write');
+    assert.equal(await a.evaluate(()=>settings.widgetLayout.weather.x),3,'profile archives preserve wide geometry');
+    assert.equal(await b.evaluate(()=>settings.widgetLayout.weather.x),7,'profile archives preserve medium geometry');
     await b.evaluate(() => { settings.focusNote = 'Debounced personal note'; focusNoteSaveTimer = setTimeout(() => saveSettings(), 60000); });
     await a.evaluate(() => YunagiProfiles.change('switch', { id: 'work' }));
     await b.waitForFunction(() => settings.activeProfileId === 'work' && settings.focusNote === '');

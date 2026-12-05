@@ -1,12 +1,12 @@
 {
   "name": "yunagi-newtab",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Local-first Chrome new tab extension",
   "scripts": {
     "check": "node scripts/check.cjs",
-    "test": "node tests/settings-weather.cjs && node tests/storage-concurrency.cjs && node tests/layout-editor.cjs && node tests/bookmark-actions.cjs && node tests/snow-drifts.cjs && node tests/snowfall.cjs && node tests/tracker-core.cjs && node tests/tracker-worker.cjs",
-    "test:browser": "node tests/browser.cjs && node tests/audit-regressions.cjs && node tests/extension-storage.cjs && node tests/workspace-browser.cjs && node tests/workspace-extension.cjs && node tests/workspace-layout.cjs && node tests/tracker-upgrade.cjs",
+    "test": "node tests/settings-weather.cjs && node tests/storage-concurrency.cjs && node tests/layout-editor.cjs && node tests/smart-search-core.cjs && node tests/layout-workspace.cjs && node tests/bookmark-actions.cjs && node tests/snow-drifts.cjs && node tests/snowfall.cjs && node tests/tracker-core.cjs && node tests/tracker-worker.cjs",
+    "test:browser": "node tests/browser.cjs && node tests/audit-regressions.cjs && node tests/extension-storage.cjs && node tests/workspace-browser.cjs && node tests/workspace-extension.cjs && node tests/workspace-layout.cjs && node tests/smart-workspace-browser.cjs && node tests/tracker-upgrade.cjs",
     "release": "node scripts/package.cjs"
   },
   "devDependencies": {

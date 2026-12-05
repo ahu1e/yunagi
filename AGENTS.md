@@ -23,8 +23,8 @@ authoritative when choosing web APIs or CSS features.
   Playwright development dependency and `pnpm exec playwright install chromium`.
   It runs `tests/browser.cjs`, `tests/audit-regressions.cjs`,
   `tests/extension-storage.cjs`, `tests/workspace-browser.cjs`,
-  `tests/workspace-extension.cjs`, `tests/workspace-layout.cjs`, and
-  `tests/tracker-upgrade.cjs` in sequence.
+  `tests/workspace-extension.cjs`, `tests/workspace-layout.cjs`,
+  `tests/smart-workspace-browser.cjs`, and `tests/tracker-upgrade.cjs` in sequence.
 - UI tests serve the page over HTTP with mocked remote services. The extension
   storage test loads this repository in an isolated Chromium profile and tests
   native Web Locks and `chrome.storage` events across two extension tabs.

@@ -81,7 +81,8 @@
   }
   function paletteCommands() {
     const commands = [
-      { label: "Таймер и трекер", kind: "Инструмент", action: () => openTracker() },
+      { label: "Таймер и трекер", keywords: "timer tracker помодоро pomodoro", kind: "Инструмент", action: () => openTracker() },
+      { label: "История раскладок", kind: "Инструмент", action: () => globalThis.YunagiLayouts?.openHistory() },
       { label: "Включить / выключить фокус", kind: "Режим", action: () => toggleFocusMode() },
       { label: "Фоновые звуки", kind: "Инструмент", action: () => openSounds() },
       { label: "Профили — управление", kind: "Настройки", action: () => { renderProfiles(); show("profileDialog"); } },
@@ -116,6 +117,13 @@
   async function openTracker() {
     try { if (!state) await request(); renderTracker(); show("trackerDialog"); }
     catch (error) { showToast(error.message || "Не удалось загрузить трекер. Попробуй ещё раз."); }
+  }
+  async function startSearchTimer(minutes) {
+    if (!state) await request();
+    if (state.timer) { await openTracker(); showToast("Сначала заверши текущий таймер"); return; }
+    const profile = settings.profiles.find(item => item.id === settings.activeProfileId) || settings.profiles[0];
+    await act({ type: "start", mode: "countdown", minutes, label: "Обратный отсчёт", profileId: profile.id, profileName: profile.name });
+    await openTracker();
   }
   function openSounds() { renderAmbient(); show("ambientDialog"); }
   function renderAmbient() {
@@ -345,5 +353,5 @@
       if (state?.timer?.status === "running" && state.timer.deadline && Date.now() >= state.timer.deadline && !busy) request().catch(error => showToast(error.message));
     }, 1000);
   }
-  globalThis.YunagiFeatures = { init, handleKey, settingsChanged, profileChanged, request, openTracker, openCommands, openSounds, get ambient() { return ambient; }, get state() { return state; } };
+  globalThis.YunagiFeatures = { init, handleKey, settingsChanged, profileChanged, request, openTracker, openCommands, openSounds, paletteCommands, startSearchTimer, get ambient() { return ambient; }, get state() { return state; } };
 })();

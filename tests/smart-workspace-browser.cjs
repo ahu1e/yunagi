@@ -1,0 +1,143 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {createBrowserFixture,root} = require('./browser-fixture.cjs');
+
+(async()=>{
+  const f=await createBrowserFixture(), {page,context,settle,errors}=f;
+  const input=page.locator('#searchInput'), results=page.locator('#smartSearchResults');
+  const edit=async()=>{await page.click('#toggleLayoutEdit');await settle();};
+  const finish=async()=>{await page.click('#finishLayoutEdit');await settle();};
+  const history=async()=>{await page.click('#openGeneralSettings');await page.getByRole('button',{name:'История раскладок',exact:true}).click();};
+  try {
+    await page.waitForFunction(()=>YunagiFeatures.state);
+    await context.grantPermissions(['clipboard-read','clipboard-write']);
+    await input.fill('25*4');
+    assert.match(await results.innerText(),/= 100/);
+    assert.equal(await input.getAttribute('aria-expanded'),'true');
+    await input.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('#toast').textContent==='Ответ скопирован');
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'100');
+    assert.equal(await input.inputValue(),'100');
+
+    await input.fill('git');
+    assert.equal(await results.getByRole('option').first().getAttribute('href'),'https://github.com');
+    await input.press('ArrowDown');
+    assert.equal(await input.getAttribute('aria-activedescendant'),'smart-search-option-1');
+    assert.equal(await input.evaluate(n=>n===document.activeElement),true,'list navigation keeps focus in the combobox');
+    await input.press('Escape'); assert.equal(await results.isVisible(),false);
+    await input.fill('настройки'); assert.match(await results.innerText(),/Настройки/);
+    await page.getByRole('button',{name:'Выполнить поиск',exact:true}).click();
+    assert.equal(await page.evaluate(()=>document.body.classList.contains('drawer-open')),true,'the submit button accepts the selected command');
+    await page.click('#closeDrawer');
+    await input.fill('<img src=x onerror=alert(1)>');
+    assert.equal(await results.locator('img').count(),0,'queries are rendered as text');
+    await input.fill('таймер 15');
+    assert.match(await results.innerText(),/Таймер на 15 мин/);
+    assert.equal(await input.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',isComposing:true,bubbles:true,cancelable:true}))),false,'IME confirmation does not submit');
+    assert.equal(await page.evaluate(()=>YunagiFeatures.state.timer),null);
+    await input.press('Enter'); await page.waitForFunction(()=>YunagiFeatures.state.timer?.mode==='countdown');
+    const timerId=await page.evaluate(()=>YunagiFeatures.state.timer.id);
+    assert.ok(await page.evaluate(()=>YunagiFeatures.state.timer.deadline-Date.now()>14*60000));
+    await page.keyboard.press('Escape');
+    await input.fill('таймер 5'); await input.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('#trackerDialog').open);
+    assert.equal(await page.evaluate(()=>YunagiFeatures.state.timer.id),timerId,'search never replaces a running timer');
+    page.once('dialog',d=>d.accept()); await page.click('#trackerDiscard'); await page.waitForFunction(()=>!YunagiFeatures.state.timer);
+    await page.keyboard.press('Escape');
+
+    await edit();
+    const handle=page.locator('[data-layout-item="weather"] .layout-drag-handle');
+    await handle.focus(); await settle();
+    const before=await page.evaluate(()=>JSON.stringify({settings,stored:__stored}));
+    const rect=await page.locator('[data-layout-item="weather"]').boundingBox();
+    await page.keyboard.down('Space');
+    assert.equal(await page.evaluate(()=>document.body.classList.contains('layout-preview')),true);
+    assert.equal(await page.locator('#layoutEditBar').isVisible(),false);
+    assert.equal(await handle.isVisible(),false);
+    const preview=await page.locator('[data-layout-item="weather"]').boundingBox();
+    for(const key of ['x','y','width','height']) assert.ok(Math.abs(rect[key]-preview[key])<1,'preview preserves '+key);
+    await page.screenshot({path:path.join(root,'.test-artifacts/layout-clean-preview.png')});
+    await page.keyboard.up('Space');
+    assert.equal(await page.evaluate(()=>document.body.classList.contains('layout-preview')),false);
+    assert.equal(await page.evaluate(()=>JSON.stringify({settings,stored:__stored})),before,'preview does not save or change layout');
+    await handle.focus(); await page.keyboard.down('Space'); await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    assert.equal(await page.evaluate(()=>document.body.classList.contains('layout-preview')),false,'losing focus releases preview');
+    await page.keyboard.up('Space');
+    await input.focus(); await input.fill('hello'); await input.press('Space');
+    assert.equal(await input.inputValue(),'hello '); assert.equal(await page.evaluate(()=>document.body.classList.contains('layout-preview')),false);
+    await input.fill('');
+    await handle.focus(); await page.keyboard.press('ArrowRight'); await finish();
+    const wide=await page.evaluate(()=>structuredClone(settings.widgetLayout));
+    await history();
+    await page.fill('#layoutPointName','Удачная широкая'); await page.click('#saveLayoutPoint'); await settle();
+    assert.equal(await page.locator('.layout-history-item').filter({hasText:'Удачная широкая'}).count(),1);
+    await page.fill('#layoutPointName','Не должно сохраниться'); await page.evaluate(()=>{__failNextWrites=1;});
+    await page.click('#saveLayoutPoint'); await settle();
+    assert.equal(await page.locator('.layout-history-item').filter({hasText:'Не должно сохраниться'}).count(),0,'a failed write rolls back the recovery point');
+    await page.click('#closeLayoutHistory');
+
+    await page.setViewportSize({width:800,height:720}); await settle(); await edit();
+    await handle.focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await finish();
+    const medium=await page.evaluate(()=>structuredClone(settings.widgetLayout));
+    assert.notEqual(medium.weather.x,wide.weather.x);
+    await page.setViewportSize({width:390,height:720}); await settle(); await edit();
+    await handle.focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await finish();
+    const compact=await page.evaluate(()=>structuredClone(settings.widgetLayout));
+    await page.setViewportSize({width:1440,height:500}); await settle(); await edit();
+    await handle.focus(); await page.keyboard.press('ArrowRight'); await finish();
+    assert.ok(await page.evaluate(()=>settings.layoutWorkspace.variants.short));
+    for(const [viewport,expected] of [[{width:1440,height:900},wide],[{width:800,height:720},medium],[{width:390,height:720},compact]]) {
+      await page.setViewportSize(viewport); await settle();
+      assert.deepEqual(await page.evaluate(()=>settings.widgetLayout),expected,'window size restores its own geometry');
+    }
+    await page.setViewportSize({width:1440,height:900}); await settle();
+    await edit(); await handle.focus(); await page.keyboard.press('ArrowRight'); await finish();
+    const editedX=await page.evaluate(()=>settings.widgetLayout.weather.x);
+    await history();
+    const restore=page.locator('.layout-history-item').filter({hasText:'Удачная широкая'}).getByRole('button');
+    await page.evaluate(()=>{__failNextWrites=1;}); await restore.click(); await settle();
+    assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.x),editedX,'a failed restore keeps the working layout');
+    assert.equal(await page.locator('#layoutHistoryDialog').isVisible(),true);
+    await restore.click(); await settle();
+    assert.equal(await page.locator('#layoutHistoryDialog').isVisible(),false);
+    assert.deepEqual(await page.evaluate(()=>settings.widgetLayout),wide,'a named point restores the whole layout');
+    await history(); await page.screenshot({path:path.join(root,'.test-artifacts/layout-history-desktop.png')}); await page.click('#closeLayoutHistory');
+    await page.evaluate(()=>YunagiProfiles.change('switch',{id:'work'})); await settle();
+    assert.equal(await page.evaluate(()=>settings.layoutWorkspace.history.length),0,'recovery history is isolated by profile');
+    await page.evaluate(()=>YunagiProfiles.change('switch',{id:'personal'})); await settle();
+    assert.deepEqual(await page.evaluate(()=>settings.widgetLayout),wide,'switching profiles restores the selected window variant');
+    assert.ok(await page.evaluate(()=>settings.layoutWorkspace.history.some(point=>point.label==='Удачная широкая')));
+    const duringSave=await page.evaluate(async()=>{
+      const original=settings.widgetLayout.weather.x;
+      settings.layoutWorkspace.variants=Object.fromEntries(Object.entries(settings.layoutWorkspace.variants).reverse());
+      settings.widgetLayout.weather.x=original+1;
+      const pending=saveSettings();
+      settings.widgetLayout.weather.x=original+2;
+      await pending;
+      return {expected:original+2,actual:settings.widgetLayout.weather.x};
+    });
+    assert.equal(duringSave.actual,duringSave.expected,'finishing an older save cannot replace a newer unsaved position');
+    await page.evaluate(layout=>{settings.widgetLayout=layout;return saveSettings();},wide); await settle();
+
+    for(const width of [800,390,320]) {
+      await page.setViewportSize({width,height:720}); await settle();
+      await input.fill('таймер');
+      const box=await results.boundingBox();
+      assert.ok(box.x>=0 && box.x+box.width<=width+1 && box.y>=0 && box.y+box.height<=721,'suggestions fit '+width);
+      await page.screenshot({path:path.join(root,`.test-artifacts/smart-search-${width}.png`)});
+      await input.press('Escape'); await input.blur();
+      await history();
+      assert.equal(await page.locator('#layoutHistoryDialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+      await page.click('#closeLayoutHistory');
+    }
+    const navigation=await context.newPage();
+    await navigation.goto(f.base+'/newtab.html');
+    await navigation.waitForFunction(()=>YunagiFeatures.state);
+    await navigation.fill('#searchInput','обычный неизвестный запрос');
+    await navigation.press('#searchInput','Enter');
+    await navigation.waitForURL(url=>url.hostname==='www.google.com' && url.searchParams.get('q')==='обычный неизвестный запрос');
+    await navigation.close();
+    assert.deepEqual(await page.evaluate(()=>__cspViolations),[]); assert.deepEqual(errors,[]);
+    console.log('PASS: local search/calculator/commands/IME, timer safety, held-Space preview, named recovery/write rollback and four independent window layouts');
+  } finally {await f.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

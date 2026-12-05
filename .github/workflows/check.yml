@@ -29,3 +29,28 @@ jobs:
             .test-artifacts/*.png
           include-hidden-files: true
           retention-days: 14
+  publish:
+    needs: check
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'Релиз ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-and-browser-screenshots
+          path: .release
+      - name: Publish verified release archive
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./scripts/publish-release.cjs')({ github, context, core });

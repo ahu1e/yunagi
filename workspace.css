@@ -1,4 +1,29 @@
 /* Additional tools follow the existing glass surfaces and quiet typography. */
+.smart-search-results { position: absolute; z-index: 12; left: 0; right: 0; padding: 6px; border-radius: 18px; overflow: auto; overscroll-behavior: contain; text-align: left; }
+.smart-search-results[hidden] { display: none; }
+.smart-search-results[data-side="above"] { bottom: calc(100% + 10px); }
+.smart-search-results[data-side="below"] { top: calc(100% + 10px); }
+body[data-layout-mode] .search-area:focus-within { z-index: 12; }
+.smart-search-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 9px 12px; border-radius: 12px; color: var(--text); text-decoration: none; cursor: pointer; }
+.smart-search-option[aria-selected="true"] { background: rgba(255,255,255,.1); }
+.smart-search-copy { display: grid; min-width: 0; gap: 3px; }
+.smart-search-copy strong, .smart-search-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smart-search-copy strong { font-size: 13px; font-weight: 500; }
+.smart-search-copy small, .smart-search-kind { color: var(--muted); font-size: 11px; }
+.smart-search-kind { flex: none; }
+button.search-hint { display: grid; place-items: center; min-width: 30px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; font: inherit; cursor: pointer; }
+button.search-hint:hover { background: rgba(255,255,255,.1); color: var(--text); }
+.layout-history-list { display: grid; gap: 9px; list-style: none; margin: 22px 0 0; padding: 0; }
+.layout-history-item { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 13px; border: 1px solid var(--hairline); border-radius: 14px; }
+.layout-history-item > div { display: grid; min-width: 0; gap: 5px; }
+.layout-history-item strong { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.layout-history-item span { color: var(--muted); font-size: 11px; }
+.layout-history-item button { flex: none; }
+body.layout-editing.layout-preview .canvas::before,
+body.layout-preview .layout-edit-bar,
+body.layout-preview .toast,
+body.layout-preview .layout-guide { opacity: 0; visibility: hidden; pointer-events: none; transition: none; }
+body.layout-preview [data-layout-item] :is(.layout-drag-handle, .layout-resize-handle) { display: none; }
 .workspace-tools { position: fixed; z-index: 4; bottom: 26px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 3px; padding: 5px; border-radius: 18px; max-width: calc(100vw - 32px); }
 .workspace-tool-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px; width: 100%; min-width: 0; }
 .workspace-tool-controls button, .workspace-tool-controls select { min-height: 34px; border: 0; border-radius: 12px; padding: 6px 10px; color: rgba(255,255,255,.86); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }

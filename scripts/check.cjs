@@ -23,10 +23,10 @@ for(const [size,file] of Object.entries(manifest.icons)) {
   assert.equal(png.subarray(1,4).toString(),'PNG');
   assert.equal(png.readUInt32BE(16),Number(size));assert.equal(png.readUInt32BE(20),Number(size));
 }
-for(const file of ['newtab.js','liquid-glass.js','snow-drifts.js','tracker-core.js','background.js','profiles.js','ambient-audio.js','workspace-ui.js','tests/browser.cjs','tests/browser-fixture.cjs','tests/audit-regressions.cjs','tests/extension-storage.cjs','tests/workspace-browser.cjs','tests/workspace-extension.cjs','tests/workspace-layout.cjs','tests/tracker-upgrade.cjs','scripts/package.cjs']) {
+for(const file of ['newtab.js','smart-search.js','layout-workspace.js','liquid-glass.js','snow-drifts.js','tracker-core.js','background.js','profiles.js','ambient-audio.js','workspace-ui.js','tests/browser.cjs','tests/browser-fixture.cjs','tests/audit-regressions.cjs','tests/extension-storage.cjs','tests/workspace-browser.cjs','tests/workspace-extension.cjs','tests/workspace-layout.cjs','tests/smart-workspace-browser.cjs','tests/tracker-upgrade.cjs','scripts/package.cjs','scripts/publish-release.cjs']) {
   const result=spawnSync(process.execPath,['--check',file],{stdio:'inherit'});assert.equal(result.status,0,file+' syntax');
 }
-for(const file of ['tests/settings-weather.cjs','tests/storage-concurrency.cjs','tests/layout-editor.cjs','tests/bookmark-actions.cjs','tests/snow-drifts.cjs','tests/snowfall.cjs','tests/tracker-core.cjs','tests/tracker-worker.cjs']) {
+for(const file of ['tests/settings-weather.cjs','tests/storage-concurrency.cjs','tests/layout-editor.cjs','tests/smart-search-core.cjs','tests/layout-workspace.cjs','tests/bookmark-actions.cjs','tests/snow-drifts.cjs','tests/snowfall.cjs','tests/tracker-core.cjs','tests/tracker-worker.cjs','tests/publish-release.cjs']) {
   const result=spawnSync(process.execPath,[file],{stdio:'inherit'});assert.equal(result.status,0,file);
 }
 console.log('PASS: manifest, unique IDs, local assets, release icons, syntax and regression tests');

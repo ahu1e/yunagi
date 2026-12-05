@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 function node() {
   const classes = new Set();
   return {
-    listeners: {}, children: [], dataset: {}, style: {},
+    listeners: {}, children: [], dataset: {}, style: {setProperty() {}},
     classList: { add: (...names) => names.forEach(n => classes.add(n)), remove: (...names) => names.forEach(n => classes.delete(n)), contains: n => classes.has(n), toggle(n, on) { if (on) classes.add(n); else classes.delete(n); } },
     append(...children) { this.children.push(...children); },
     setAttribute() {},

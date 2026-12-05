@@ -63,7 +63,7 @@ const {createBrowserFixture,root}=require('./browser-fixture.cjs');
     await page.locator('[data-layout-item="weather"] .layout-drag-handle').focus();
     const cell=await page.evaluate(()=>structuredClone(settings.widgetLayout.weather));
     await page.keyboard.press('Shift+ArrowRight');
-    assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.w),cell.w+1);
+    assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.w),cell.w+0.25);
     assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.x),cell.x);
     await page.keyboard.press('Control+z');
     assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.w),cell.w);
@@ -133,7 +133,7 @@ const {createBrowserFixture,root}=require('./browser-fixture.cjs');
       await page.setViewportSize(viewport);
       for(const mode of ['free','custom','stack']) for(const count of [0,6,24]) for(const scale of [75,100,140]) {
         await page.evaluate(async({mode,count,scale})=>{
-          await __notify({layoutMode:mode,widgetLayout:structuredClone(WIDGET_LAYOUT_DEFAULTS),widgetSizes:{...DEFAULTS.widgetSizes,bookmarks:scale},bookmarks:Array.from({length:count},(_,i)=>({id:'geometry-'+i,name:'Site '+i,url:'https://example.com/'+i,color:'#667a82',icon:''}))});
+          await __notify({layoutWorkspace:structuredClone(DEFAULTS.layoutWorkspace),layoutMode:mode,widgetLayout:structuredClone(WIDGET_LAYOUT_DEFAULTS),widgetSizes:{...DEFAULTS.widgetSizes,bookmarks:scale},bookmarks:Array.from({length:count},(_,i)=>({id:'geometry-'+i,name:'Site '+i,url:'https://example.com/'+i,color:'#667a82',icon:''}))});
         },{mode,count,scale});await settle();
         if(viewport.width===800 && mode==='free' && count===0 && scale===75) await page.locator('.bookmarks-card').hover();
         const geometry=await page.locator('.bookmarks-card').evaluate(el=>{

@@ -120,7 +120,7 @@ const server = http.createServer((req, res) => {
     const before=await page.evaluate(()=>structuredClone(settings.widgetLayout.weather));
     await page.locator('[data-layout-item="weather"] .layout-drag-handle').focus();
     await page.keyboard.press('ArrowRight');
-    assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.x),before.x+1);
+    assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.x),before.x+0.25);
     await page.keyboard.press('Control+z');
     assert.equal(await page.evaluate(()=>settings.widgetLayout.weather.x),before.x);
     const handle=await page.locator('[data-layout-item="weather"] .layout-drag-handle').boundingBox();
