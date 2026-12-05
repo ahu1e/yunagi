@@ -104,7 +104,7 @@
           <button class="editor-tool" id="cancelLayoutEdit" type="button">Отмена</button>
           <button class="drawer-button primary editor-done" id="finishLayoutEdit" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Готово</button>
         </div>
-        <div class="editor-footer"><span id="editorSelection" aria-live="polite">Выбери блок и перетащи на новое место</span><span class="editor-key-hint">Стрелки · двигать / Ctrl+Z · отменить</span></div>
+        <div class="editor-footer"><span id="editorSelection" aria-live="polite">Выбери блок и перетащи на новое место</span><span class="editor-key-hint">Стрелки · двигать / Shift + стрелки · размер / Ctrl+Z · отменить</span></div>
       </div>
       <a class="brand-mark" href="https://github.com/ahu1e/yunagi.git" target="_blank" rel="noopener noreferrer" aria-label="夕凪 — открыть репозиторий yunagi на GitHub" title="Открыть GitHub">
         <span class="brand-name">
@@ -114,7 +114,7 @@
       </a>
     </main>
 
-    <div class="toast glass glass-panel" id="toast" role="status" aria-live="polite"></div>
+    <div class="toast glass glass-panel" id="toast" role="status" aria-live="polite" inert></div>
     <dialog class="weather-panel glass glass-panel" data-glass-lens id="weatherPanel" aria-hidden="true" aria-labelledby="weatherDialogTitle"></dialog>
     <div class="drawer-scrim" id="drawerScrim"></div>
     <aside class="settings-drawer glass glass-panel" data-glass-lens id="settingsDrawer" role="dialog" aria-modal="true" inert aria-hidden="true" aria-labelledby="drawerTitle">

@@ -6,12 +6,12 @@ setTimeout(() => document.body.classList.add("assets-ready"), 2000);
 
 const DEFAULTS = {
   bookmarks: [
-    { name: "YouTube", url: "https://youtube.com", color: "#d34b4b" },
-    { name: "Spotify", url: "https://open.spotify.com", color: "#4e946b" },
-    { name: "Reddit", url: "https://reddit.com", color: "#bd654e" },
-    { name: "Twitch", url: "https://twitch.tv", color: "#7662a8" },
-    { name: "GitHub", url: "https://github.com", color: "#59606b" },
-    { name: "X", url: "https://x.com", color: "#4e535b" }
+    { id: "legacy-bookmarks-0", name: "YouTube", url: "https://youtube.com", color: "#d34b4b" },
+    { id: "legacy-bookmarks-1", name: "Spotify", url: "https://open.spotify.com", color: "#4e946b" },
+    { id: "legacy-bookmarks-2", name: "Reddit", url: "https://reddit.com", color: "#bd654e" },
+    { id: "legacy-bookmarks-3", name: "Twitch", url: "https://twitch.tv", color: "#7662a8" },
+    { id: "legacy-bookmarks-4", name: "GitHub", url: "https://github.com", color: "#59606b" },
+    { id: "legacy-bookmarks-5", name: "X", url: "https://x.com", color: "#4e535b" }
   ],
   engine: "google",
   city: "Tokyo",
@@ -179,6 +179,65 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 let savedSettings = {};
 let saveQueue = Promise.resolve();
 const pendingStorageKeys = new Map();
+const deferredStorageKeys = new Set();
+const failedListBases = new Map();
+const LIST_LIMITS = { bookmarks: 24, focusTasks: 12 };
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function newItemId() {
+  return globalThis.crypto?.randomUUID?.() || `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function identifyList(items, key, fresh = false) {
+  const used = new Set();
+  return (Array.isArray(items) ? items : []).map((item, index) => {
+    let id = typeof item.id === "string" && /^[\w-]{1,100}$/.test(item.id) ? item.id : fresh ? newItemId() : `legacy-${key}-${index}`;
+    if (used.has(id)) id = `${id}-${index}`;
+    used.add(id);
+    return { ...item, id };
+  });
+}
+
+// Three-way merge: keep remote additions and independent field edits; deletion
+// wins over editing an existing item. An intentional local reorder wins order.
+function mergeListChanges(base, local, remote) {
+  const before = new Map(base.map(item => [item.id, item]));
+  const ours = new Map(local.map(item => [item.id, item]));
+  const theirs = new Map(remote.map(item => [item.id, item]));
+  const merged = new Map();
+  for (const [id, item] of theirs) {
+    if (before.has(id) && !ours.has(id)) continue;
+    merged.set(id, { ...item });
+  }
+  for (const [id, item] of ours) {
+    const original = before.get(id);
+    if (!original) { merged.set(id, { ...item }); continue; }
+    if (!theirs.has(id)) continue;
+    const result = merged.get(id);
+    for (const [key, value] of Object.entries(item)) {
+      if (!sameValue(value, original[key])) result[key] = value;
+    }
+  }
+  const localOrder = local.filter(item => before.has(item.id)).map(item => item.id);
+  const baseOrder = base.filter(item => ours.has(item.id)).map(item => item.id);
+  const reordered = !sameValue(localOrder, baseOrder);
+  const ids = (reordered ? local : remote).map(item => item.id).filter(id => merged.has(id));
+  // A restored/new item keeps its position relative to the next local item.
+  // Preserve remote ordering unless the user actually reordered existing items.
+  if (!reordered) local.forEach((item, index) => {
+    if (before.has(item.id) || ids.includes(item.id) || !merged.has(item.id)) return;
+    const next = local.slice(index + 1).find(candidate => ids.includes(candidate.id));
+    ids.splice(next ? ids.indexOf(next.id) : ids.length, 0, item.id);
+  });
+  for (const item of [...remote, ...local]) if (!ids.includes(item.id)) ids.push(item.id);
+  return ids.filter(id => merged.has(id)).map(id => merged.get(id));
+}
+
+async function withSettingsLock(write) {
+  if (globalThis.navigator?.locks?.request) return navigator.locks.request("yunagi-settings", write);
+  // Preview/test hosts without Web Locks retain the per-page write queue.
+  return write();
+}
 
 async function loadSettings() {
   let readFailed = false;
@@ -218,22 +277,55 @@ function migrateWidgetLayout(layout) {
 
 function saveSettings(options = {}) {
   const patch = {};
+  const base = {};
+  for (const key of Object.keys(LIST_LIMITS)) {
+    if (!sameValue(settings[key], savedSettings[key])) settings[key] = identifyList(settings[key], key, true);
+  }
   for (const [key, value] of Object.entries(settings)) {
     if (!options.includeMedia && ["customWallpaper", "customVideo"].includes(key)) continue;
-    if (JSON.stringify(value) !== JSON.stringify(savedSettings[key])) patch[key] = structuredClone(value);
+    if (!sameValue(value, savedSettings[key])) {
+      patch[key] = structuredClone(value);
+      base[key] = structuredClone(savedSettings[key]);
+    }
   }
   if (!Object.keys(patch).length) return saveQueue.then(result => result !== false);
   Object.assign(savedSettings, structuredClone(patch));
   for (const key of Object.keys(patch)) pendingStorageKeys.set(key, (pendingStorageKeys.get(key) || 0) + 1);
   const write = async () => {
     try {
-      if (globalThis.chrome?.storage?.local) await chrome.storage.local.set(patch);
-      else localStorage.setItem("yunagi-settings", JSON.stringify(settings));
+      await withSettingsLock(async () => {
+        const listKeys = Object.keys(patch).filter(key => Object.hasOwn(LIST_LIMITS, key));
+        const stored = globalThis.chrome?.storage?.local
+          ? listKeys.length ? await chrome.storage.local.get(listKeys) : {}
+          : JSON.parse(localStorage.getItem("yunagi-settings") || "{}");
+        const committed = structuredClone(patch);
+        for (const key of listKeys) {
+          const original = failedListBases.get(key) || base[key] || [];
+          if (!options.replaceLists) committed[key] = mergeListChanges(
+            identifyList(original, key), patch[key], identifyList(stored[key] ?? original, key));
+          if (committed[key].length > LIST_LIMITS[key]) throw new Error(`Достигнут лимит списка (${LIST_LIMITS[key]}). Изменения не сохранены.`);
+        }
+        if (globalThis.chrome?.storage?.local) await chrome.storage.local.set(committed);
+        else localStorage.setItem("yunagi-settings", JSON.stringify({ ...stored, ...committed }));
+        const mergedKeys = [];
+        for (const [key, value] of Object.entries(committed)) {
+          if (sameValue(settings[key], patch[key])) {
+            if (!sameValue(settings[key], value)) mergedKeys.push(key);
+            settings[key] = structuredClone(value);
+          }
+          if (sameValue(savedSettings[key], patch[key])) savedSettings[key] = structuredClone(value);
+          failedListBases.delete(key);
+        }
+        if (mergedKeys.length) refreshSettingsView(mergedKeys);
+      });
       return true;
     } catch (error) {
-      for (const key of Object.keys(patch)) delete savedSettings[key];
+      for (const key of Object.keys(patch)) {
+        if (sameValue(savedSettings[key], patch[key])) savedSettings[key] = structuredClone(base[key]);
+        if (Object.hasOwn(LIST_LIMITS, key) && !failedListBases.has(key)) failedListBases.set(key, base[key] || []);
+      }
       console.error("Could not save yunagi settings", error);
-      showToast("Не удалось сохранить настройку");
+      showToast(error.message?.startsWith("Достигнут лимит") ? error.message : "Не удалось сохранить настройку");
       return false;
     } finally {
       for (const key of Object.keys(patch)) {
@@ -241,54 +333,83 @@ function saveSettings(options = {}) {
         if (count) pendingStorageKeys.set(key, count);
         else pendingStorageKeys.delete(key);
       }
+      const keys = [...deferredStorageKeys].filter(key => !pendingStorageKeys.has(key));
+      if (keys.length && globalThis.chrome?.storage?.local) {
+        keys.forEach(key => deferredStorageKeys.delete(key));
+        try {
+          const latest = await chrome.storage.local.get(keys);
+          await applySettingsChanges(Object.fromEntries(keys.map(key => [key, { newValue: latest[key] }])));
+        } catch (error) { console.warn("yunagi: settings reconciliation failed", error); }
+      }
     }
   };
   saveQueue = saveQueue.then(write, write);
   return saveQueue;
 }
 
-function refreshSettingsView() {
+function refreshSettingsView(keys = Object.keys(DEFAULTS)) {
   renderAppearance();
   renderBookmarks();
   updateEngineButton();
   updateClock();
-  $("#focusNote").value = settings.focusNote || "";
-  renderFocusTasks();
+  if (keys.includes("focusNote")) $("#focusNote").value = settings.focusNote || "";
+  if (keys.includes("focusTasks")) renderFocusTasks();
   setSnowEffect(isSnowEffectActive());
   resetIdleTimer(true);
 }
 
-function setupSettingsSync() {
-  globalThis.chrome?.storage?.onChanged?.addListener(async (changes, area) => {
-    if (area !== "local") return;
-    let changed = false;
+async function applySettingsChanges(changes) {
+    const changedKeys = [];
     let weatherChanged = false;
     for (const [key, change] of Object.entries(changes)) {
-      if (!Object.hasOwn(DEFAULTS, key) || pendingStorageKeys.has(key)) continue;
+      if (!Object.hasOwn(DEFAULTS, key)) continue;
+      if (pendingStorageKeys.has(key)) { deferredStorageKeys.add(key); continue; }
       // Keep edits that this tab has not saved yet.
       if (JSON.stringify(settings[key]) !== JSON.stringify(savedSettings[key])) continue;
-      const value = change.newValue ?? structuredClone(DEFAULTS[key]);
+      const incoming = change.newValue ?? structuredClone(DEFAULTS[key]);
+      const value = Object.hasOwn(LIST_LIMITS, key) ? identifyList(incoming, key) : incoming;
       if (JSON.stringify(settings[key]) === JSON.stringify(value)) continue;
       settings[key] = structuredClone(value);
       savedSettings[key] = structuredClone(value);
-      changed = true;
+      changedKeys.push(key);
       if (["city", "cityLocation", "units"].includes(key)) weatherChanged = true;
     }
-    if (!changed) return;
+    if (!changedKeys.length) return;
     if (settings.videoEnabled && settings.hasCustomVideo && !settings.customVideo) {
       const media = await chrome.storage.local.get("customVideo");
       settings.customVideo = media.customVideo || "";
       savedSettings.customVideo = settings.customVideo;
     }
-    refreshSettingsView();
+    refreshSettingsView(changedKeys);
     if (weatherChanged) updateWeather();
-    if (document.body.classList.contains("drawer-open")) {
+    const drawerKeys = {
+      general: ["engine", "showCaption", "hiddenWidgets", "layoutMode"],
+      appearance: ["accent", "surfaceStyle", "themeMode"],
+      background: ["customWallpaper", "customVideo", "hasCustomVideo", "videoEnabled", "parallaxEnabled", "brightness", "shade", "scale", "position", "daylightWallpaper"],
+      snow: ["snowEnabled", "snowAccumulation", "snowSchedule", "snowDensity", "snowWind"],
+      weather: ["city", "cityLocation", "units", "widgetSizes"],
+      clock: ["timeFormat", "idleClockDelay", "widgetSizes"],
+      bookmarks: ["bookmarks", "faviconEnabled", "iconStyle", "widgetSizes"]
+    };
+    if (document.body.classList.contains("drawer-open") && changedKeys.some(key => drawerKeys[drawerKind]?.includes(key))) {
       const focused = document.activeElement;
+      const cityInput = $(".city-control input");
+      const cityDraft = cityInput && cityInput.value !== settings.city ? cityInput.value : null;
       const controls = [...$("#settingsDrawer").querySelectorAll("input, select, button, textarea")];
       const index = controls.indexOf(focused);
       renderDrawer();
+      if (cityDraft !== null) {
+        const replacement = $(".city-control input");
+        replacement.value = cityDraft;
+        replacement.dispatchEvent(new Event("input", { bubbles: true }));
+      }
       $("#settingsDrawer").querySelectorAll("input, select, button, textarea")[index]?.focus();
     }
+}
+
+function setupSettingsSync() {
+  globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
+    if (area === "local") return applySettingsChanges(changes).catch(error => console.warn("yunagi: settings sync failed", error));
   });
 }
 
@@ -425,7 +546,7 @@ function renderWidgetLayout() {
   // Форму блока задаёт пользователь в редакторе раскладки: ширина ячейки (w) — это
   // и есть ширина карточки, а колонки просто влезают в неё. Хочешь список на 6 в
   // высоту — тяни w до одной ячейки; хочешь широкий блок — тяни вправо. Высота
-  // всегда по содержимому: добавил сайт — карточка подросла, удалил — сократилась.
+  // по содержимому до края холста; длинный список прокручивается внутри карточки.
   const bookmarkCellWidth = bookmarkWidth === 1
     ? widthFor(1)
     : Math.min(bookmarkWidthLimit, Math.max(widthFor(1), (bookmarkWidth / 24) * canvasWidth));
@@ -458,13 +579,13 @@ function renderWidgetLayout() {
     const height = layout.h ? (layout.h / 12) * canvasHeight : 0;
     item.style.setProperty("--layout-scale", String(scale));
     item.style.width = `${width / scale}px`;
-    // Высота закладок всегда по содержимому: и переполнение при добавлении,
-    // и пустота при малом числе исчезают — ручками дотягивать не нужно.
+    // Закладки растут по содержимому, а maxHeight ниже ограничивает их холстом.
     const fixedHeight = key === "bookmarks" ? "" : height ? `${height / scale}px` : "";
     item.style.height = fixedHeight;
     item.style.minHeight = "";
-    if (key === "bookmarks") item.style.maxHeight = "";
     const desiredTop = padTop + ((layout.y - 1) / 12) * canvasHeight;
+    if (key === "bookmarks") item.style.maxHeight = mode === "stack"
+      ? "" : `${Math.max(64, padTop + canvasHeight - desiredTop) / scale}px`;
     const cellLeft = padLeft + ((layout.x - 1) / 24) * canvasWidth;
     const cellRight = padLeft + ((layout.x - 1 + layout.w) / 24) * canvasWidth;
     // Если карточка шире своей ячейки, прижимаем её к тому краю сетки, рядом с которым она стоит:
@@ -597,7 +718,7 @@ function setupWidgetEditor() {
     resize.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 17 10-10M7 11v6h6M11 7h6v6"/></svg>';
     drag.title = "Переместить: " + label;
     resize.title = "Изменить размер: " + label;
-    drag.setAttribute("aria-label", "Переместить " + label + ". Стрелки — движение по сетке");
+    drag.setAttribute("aria-label", "Переместить " + label + ". Стрелки — движение, Shift и стрелки — размер");
     drag.setAttribute("role", "button");
     drag.tabIndex = -1;
     resize.setAttribute("aria-label", "Изменить размер блока");
@@ -630,7 +751,7 @@ function setupWidgetEditor() {
         const before = `${layout.x}:${layout.y}:${layout.w}:${layout.h}`;
         if (resizeMode) {
           layout.w = Math.max(1, Math.min(25 - initial.x, initial.w + dx));
-          layout.h = Math.max(1, Math.min(13 - initial.y, (initial.h || Math.max(1, Math.round(rect.height / row))) + dy));
+          if (key !== "bookmarks") layout.h = Math.max(1, Math.min(13 - initial.y, (initial.h || Math.max(1, Math.round(rect.height / row))) + dy));
         } else {
           layout.x = Math.max(1, Math.min(25 - initial.w, initial.x + dx));
           layout.y = Math.max(1, Math.min(13 - (initial.h || 1), initial.y + dy));
@@ -852,22 +973,25 @@ function bookmarkFavicon(url) {
 }
 
 function editBookmark(index) {
-  openDrawer("bookmarks");
-  const items = $("#drawerContent").querySelectorAll(".bookmark-edit-item");
-  const field = items[index]?.querySelector("input");
-  field?.focus(); field?.select();
+  openDrawer("bookmarks", () => {
+    const items = $("#drawerContent").querySelectorAll(".bookmark-edit-item");
+    const field = items[index]?.querySelector("input");
+    field?.focus(); field?.select();
+  });
 }
 function addBookmark() {
   if (settings.bookmarks.length >= 24) { showToast("Можно добавить до 24 сайтов"); return; }
-  settings.bookmarks.push({ name: "Новый сайт", url: "", color: "#667a82" });
+  settings.bookmarks.push({ id: newItemId(), name: "Новый сайт", url: "", color: "#667a82" });
   saveSettings(); renderBookmarks(); editBookmark(settings.bookmarks.length - 1);
 }
 function removeBookmark(index) {
+  if (index < 0 || index >= settings.bookmarks.length) return;
   const removed = settings.bookmarks.splice(index, 1)[0];
   if (!removed) return;
   renderBookmarks(); saveSettings();
   if (document.body.classList.contains("drawer-open")) renderDrawer();
   const toast = $("#toast");
+  toast.inert = false;
   clearTimeout(toastTimer); toast.replaceChildren(el("span", "", "Сайт удалён"));
   const undo = el("button", "toast-undo", "Вернуть"); undo.type = "button";
   undo.addEventListener("click", () => {
@@ -878,14 +1002,16 @@ function removeBookmark(index) {
     showToast("Сайт восстановлен");
   }, { once: true });
   toast.append(undo); toast.classList.add("visible");
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 8000);
+  toastTimer = setTimeout(hideToast, 8000);
 }
 function closeBookmarkMenu() { $("#bookmarkMenu")?.remove(); }
 function openBookmarkMenu(event, index) {
   event.preventDefault(); closeBookmarkMenu();
+  const bookmarkId = settings.bookmarks[index]?.id;
+  const targetIndex = () => settings.bookmarks.findIndex(bookmark => bookmark.id === bookmarkId);
   const menu = el("div", "bookmark-context-menu glass glass-panel"); menu.id = "bookmarkMenu";
   menu.setAttribute("role", "menu");
-  for (const [label, action] of [["Редактировать", () => editBookmark(index)], ["Добавить сайт", addBookmark], ["Удалить", () => removeBookmark(index)]]) {
+  for (const [label, action] of [["Редактировать", () => { if (targetIndex() >= 0) editBookmark(targetIndex()); }], ["Добавить сайт", addBookmark], ["Удалить", () => removeBookmark(targetIndex())]]) {
     const button = el("button", "", label); button.type = "button"; button.setAttribute("role", "menuitem");
     button.addEventListener("click", () => { closeBookmarkMenu(); action(); }); menu.append(button);
   }
@@ -1289,10 +1415,20 @@ function toggleWeatherPanel(force) {
 
 function showToast(message) {
   const toast = $("#toast");
+  toast.inert = false;
   toast.textContent = message;
   toast.classList.add("visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2300);
+  toastTimer = setTimeout(hideToast, 2300);
+}
+
+function hideToast() {
+  const toast = $("#toast");
+  if (toast.contains?.(document.activeElement)) {
+    $(document.body.classList.contains("drawer-open") ? "#closeDrawer" : "#openGeneralSettings")?.focus();
+  }
+  toast.inert = true;
+  toast.classList.remove("visible");
 }
 
 function updateIdleWeather(icon, text, description) {
@@ -1343,16 +1479,23 @@ function toggleFocusMode(force) {
 
 function renderFocusTasks() {
   const list = $("#taskList");
+  const activeTask = document.activeElement?.closest?.("[data-task-id]");
+  const activeId = activeTask?.dataset.taskId;
+  const activeIndex = activeTask ? [...list.children].indexOf(activeTask) : -1;
+  const activeControl = document.activeElement?.type === "checkbox" ? "input" : "button";
   list.replaceChildren();
-  const tasks = Array.isArray(settings.focusTasks) ? settings.focusTasks : [];
-  tasks.forEach((task, index) => {
+  const tasks = settings.focusTasks = identifyList(settings.focusTasks, "focusTasks", true);
+  tasks.forEach((task) => {
     const item = el("li", `focus-task${task.done ? " is-done" : ""}`);
+    item.dataset.taskId = task.id;
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = Boolean(task.done);
     checkbox.setAttribute("aria-label", `Отметить задачу «${task.text}» выполненной`);
     checkbox.addEventListener("change", async () => {
-      settings.focusTasks[index].done = checkbox.checked;
+      const current = settings.focusTasks.find(candidate => candidate.id === task.id);
+      if (!current) { renderFocusTasks(); return; }
+      current.done = checkbox.checked;
       renderFocusTasks();
       await saveSettings();
     });
@@ -1361,7 +1504,7 @@ function renderFocusTasks() {
     remove.type = "button";
     remove.setAttribute("aria-label", `Удалить задачу «${task.text}»`);
     remove.addEventListener("click", async () => {
-      settings.focusTasks.splice(index, 1);
+      settings.focusTasks = settings.focusTasks.filter(candidate => candidate.id !== task.id);
       renderFocusTasks();
       await saveSettings();
     });
@@ -1370,6 +1513,11 @@ function renderFocusTasks() {
   });
   const completed = tasks.filter((task) => task.done).length;
   $("#taskCount").textContent = tasks.length ? `${completed}/${tasks.length}` : "0";
+  if (activeId) {
+    const replacement = [...list.children].find(item => item.dataset.taskId === activeId)
+      || list.children[Math.min(activeIndex, list.children.length - 1)];
+    (replacement?.querySelector(activeControl) || $("#taskInput"))?.focus({ preventScroll: true });
+  }
 }
 
 function addFocusTask(event) {
@@ -1378,7 +1526,7 @@ function addFocusTask(event) {
   const text = input.value.trim();
   if (!text) { input.focus(); return; }
   if (settings.focusTasks.length >= 12) { showToast("В фокусе удобно держать до 12 задач"); return; }
-  settings.focusTasks.push({ text, done: false });
+  settings.focusTasks.push({ id: newItemId(), text, done: false });
   input.value = "";
   renderFocusTasks();
   saveSettings();
@@ -1466,7 +1614,7 @@ function makeToggle(checked, ariaLabel) {
 
 let drawerReturnFocus = null;
 
-function openDrawer(kind = drawerKind) {
+function openDrawer(kind = drawerKind, focusTarget) {
   if (!document.body.classList.contains("drawer-open")) drawerReturnFocus = document.activeElement;
   snowDrifts?.forgetPointer();
   $(".canvas").inert = true;
@@ -1479,7 +1627,10 @@ function openDrawer(kind = drawerKind) {
   renderDrawer(switched);
   document.body.classList.add("drawer-open");
   $("#settingsDrawer").setAttribute("aria-hidden", "false");
-  setTimeout(() => { if (document.body.classList.contains("drawer-open")) $("#closeDrawer").focus(); }, 60);
+  if (document.body.classList.contains("drawer-open")) {
+    if (focusTarget) focusTarget();
+    else $("#closeDrawer").focus();
+  }
 }
 
 function closeDrawer() {
@@ -1645,6 +1796,23 @@ function renderAppearanceSettings(content) {
 
 }
 
+async function commitMediaSettings(patch, message) {
+  const previous = Object.fromEntries(Object.keys(patch).map(key => [key, settings[key]]));
+  Object.assign(settings, patch);
+  renderAppearance();
+  if (!await saveSettings({ includeMedia: true })) {
+    for (const [key, value] of Object.entries(previous)) {
+      if (sameValue(settings[key], patch[key])) settings[key] = value;
+    }
+    renderAppearance();
+    renderDrawer();
+    return false;
+  }
+  renderDrawer();
+  showToast(message);
+  return true;
+}
+
 function renderBackgroundSettings(content) {
   content.append(...drawerHeading("Фон", "Выбери обои и настрой кадрирование."));
 
@@ -1659,8 +1827,8 @@ function renderBackgroundSettings(content) {
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-      settings.customWallpaper = await optimizeWallpaper(String(reader.result));
-      renderAppearance(); if (await saveSettings({ includeMedia: true })) { renderDrawer(); showToast("Новые обои установлены"); }
+        const customWallpaper = await optimizeWallpaper(String(reader.result));
+        await commitMediaSettings({ customWallpaper }, "Новые обои установлены");
       } catch { showToast("Не удалось открыть изображение"); }
     };
     reader.onerror = () => showToast("Не удалось прочитать изображение");
@@ -1672,12 +1840,7 @@ function renderBackgroundSettings(content) {
   reset.type = "button";
   reset.disabled = !settings.customWallpaper;
   reset.addEventListener("click", async () => {
-    settings.customWallpaper = "";
-    preview.style.backgroundImage = 'url("Image.webp")';
-    reset.disabled = true;
-    renderAppearance();
-    await saveSettings({ includeMedia: true });
-    showToast("Исходные обои восстановлены");
+    await commitMediaSettings({ customWallpaper: "" }, "Исходные обои восстановлены");
   });
   const wallpaperButtons = el("div", "button-row"); wallpaperButtons.append(upload, reset, fileInput);
   wallpaperSection.append(el("p", "setting-help", "Изображение хранится только в настройках расширения. Поддерживаются JPG, PNG и WebP."), wallpaperButtons);
@@ -1762,15 +1925,7 @@ function renderBackgroundSettings(content) {
     }
     const reader = new FileReader();
     reader.onload = async () => {
-      settings.customVideo = String(reader.result);
-      settings.hasCustomVideo = true;
-      settings.videoEnabled = true;
-      videoToggle.input.checked = true;
-      videoToggle.input.disabled = false;
-      clearVideo.disabled = false;
-      renderAppearance();
-      await saveSettings({ includeMedia: true });
-      showToast("Видеообои готовы");
+      await commitMediaSettings({ customVideo: String(reader.result), hasCustomVideo: true, videoEnabled: true }, "Видеообои готовы");
     };
     reader.onerror = () => showToast("Не удалось прочитать видео");
     reader.readAsDataURL(file.type ? file : new Blob([file], { type: videoType }));
@@ -1799,15 +1954,7 @@ function renderBackgroundSettings(content) {
   clearVideo.type = "button";
   clearVideo.disabled = !settings.hasCustomVideo;
   clearVideo.addEventListener("click", async () => {
-    settings.customVideo = "";
-    settings.hasCustomVideo = false;
-    settings.videoEnabled = false;
-    videoToggle.input.checked = false;
-    videoToggle.input.disabled = true;
-    clearVideo.disabled = true;
-    renderAppearance();
-    await saveSettings({ includeMedia: true });
-    showToast("Видеообои удалены");
+    await commitMediaSettings({ customVideo: "", hasCustomVideo: false, videoEnabled: false }, "Видеообои удалены");
   });
   const videoActions = el("div", "button-row");
   videoActions.append(chooseVideo, clearVideo, videoInput);
@@ -1930,28 +2077,33 @@ async function performExportSettingsBackup() {
   showToast("Резервная копия сохранена");
 }
 
+function normalizeBookmarkUrl(value) {
+  let url = String(value || "").trim();
+  if (!url) return "";
+  if (!/^https?:\/\//i.test(url)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[^/:]+:\d+(?:\/|$)/.test(url)) return null;
+    url = `https://${url}`;
+  }
+  try { return /^https?:$/.test(new URL(url).protocol) ? url : null; }
+  catch { return null; }
+}
+
 function normalizeImportedSettings(source) {
   const input = source && typeof source === "object" ? source : {};
-  const bookmarks = (Array.isArray(input.bookmarks) ? input.bookmarks : DEFAULTS.bookmarks).slice(0, 24).map((bookmark) => {
-    const rawUrl = String(bookmark?.url || "").trim();
-    let url = rawUrl;
-    if (url && !/^https?:\/\//i.test(url)) {
-      if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[^/:]+:\d+(?:\/|$)/.test(url)) url = "";
-      else url = `https://${url}`;
-    }
-    try { if (url && !/^https?:$/.test(new URL(url).protocol)) url = ""; }
-    catch { url = ""; }
+  const bookmarks = identifyList((Array.isArray(input.bookmarks) ? input.bookmarks : DEFAULTS.bookmarks).slice(0, 24).map((bookmark) => {
+    const url = normalizeBookmarkUrl(bookmark?.url) || "";
     const possibleIcon = typeof bookmark?.icon === "string" ? bookmark.icon : "";
     const icon = /^data:image\/(png|jpeg|webp);base64,/i.test(possibleIcon) && possibleIcon.length <= 400_000
       ? possibleIcon
       : possibleIcon.length <= 6 && !possibleIcon.startsWith("data:") ? possibleIcon : "";
     return {
+      id: bookmark?.id,
       name: String(bookmark?.name || "Сайт").trim().slice(0, 24) || "Сайт",
       url,
       color: /^#[\da-f]{6}$/i.test(bookmark?.color || "") ? bookmark.color : "#667a82",
       icon
     };
-  });
+  }), "bookmarks");
   const image = typeof input.customWallpaper === "string" && /^data:image\/(png|jpeg|webp);base64,/i.test(input.customWallpaper) && input.customWallpaper.length <= 12_000_000
     ? input.customWallpaper : "";
   const video = typeof input.customVideo === "string" && /^data:video\/(mp4|webm);base64,/i.test(input.customVideo) && input.customVideo.length <= 22_000_000
@@ -2013,7 +2165,7 @@ function normalizeImportedSettings(source) {
       input.snowIntensity === "soft" ? 15 : input.snowIntensity === "dense" ? 82 : DEFAULTS.snowDensity)),
     snowWind: Math.round(clamp(input.snowWind, 0, 100, DEFAULTS.snowWind)),
     focusNote: String(input.focusNote || "").slice(0, 240),
-    focusTasks: taskList.slice(0, 12).map((task) => ({ text: String(task?.text || "").trim().slice(0, 100), done: Boolean(task?.done) })).filter((task) => task.text)
+    focusTasks: identifyList(taskList.slice(0, 12).map((task) => ({ id: task?.id, text: String(task?.text || "").trim().slice(0, 100), done: Boolean(task?.done) })).filter((task) => task.text), "focusTasks")
   };
 }
 
@@ -2029,7 +2181,7 @@ async function importSettingsBackup(input) {
       if (parsed.version !== 1) throw new Error("Версия резервной копии не поддерживается");
       const previous = settings;
       settings = normalizeImportedSettings(parsed.settings);
-      if (!await saveSettings({ includeMedia: true })) { settings = previous; throw new Error("Не удалось сохранить резервную копию. Проверь свободное место и повтори импорт."); }
+      if (!await saveSettings({ includeMedia: true, replaceLists: true })) { settings = previous; throw new Error("Не удалось сохранить резервную копию. Проверь свободное место и повтори импорт."); }
       renderAppearance();
       renderBookmarks();
       updateEngineButton();
@@ -2159,6 +2311,7 @@ function renderBookmarkSettings(content) {
   if (!bookmarks.length) list.append(el("p", "empty-bookmarks", "Добавь первый сайт."));
   bookmarks.forEach((bookmark, index) => {
     const editItem = el("div", "bookmark-edit-item");
+    const currentIndex = () => settings.bookmarks.findIndex(item => item.id === bookmark.id);
     const rebuildList = (focusIndex = index) => {
       renderDrawer();
       const items = Array.from($("#drawerContent").querySelectorAll(".bookmark-edit-item"));
@@ -2167,7 +2320,7 @@ function renderBookmarkSettings(content) {
     const row = el("div", "bookmark-edit-row");
     const preview = el("span", "bookmark-editor-preview");
     const refreshPreview = () => {
-      const current = settings.bookmarks[index];
+      const current = settings.bookmarks[currentIndex()];
       if (!current) return;
       preview.replaceChildren();
       preview.style.setProperty("--bookmark-color", current.color || "#667a82");
@@ -2197,17 +2350,20 @@ function renderBookmarkSettings(content) {
     const uploadIcon = document.createElement("input"); uploadIcon.type = "file"; uploadIcon.accept = "image/png,image/jpeg,image/webp"; uploadIcon.hidden = true;
     const uploadButton = el("button", "bookmark-tool-button", "Иконка"); uploadButton.type = "button"; uploadButton.title = "Загрузить изображение до 256 КБ"; uploadButton.addEventListener("click", () => uploadIcon.click());
     const resetIcon = el("button", "bookmark-tool-button", "Сброс"); resetIcon.type = "button"; resetIcon.title = "Сбросить значок";
+    const lastValues = { ...bookmark, icon: bookmark.icon || "" };
     const commit = async (replaceIcon = false) => {
-      let nextUrl = url.value.trim();
-      if (nextUrl && !/^https?:\/\//i.test(nextUrl)) nextUrl = `https://${nextUrl}`;
-      if (nextUrl) {
-        try { const parsed = new URL(nextUrl); if (!/^https?:$/.test(parsed.protocol)) throw new Error(); }
-        catch { url.setCustomValidity("Проверь адрес сайта"); url.reportValidity(); return; }
-      }
+      const nextUrl = normalizeBookmarkUrl(url.value);
+      if (nextUrl === null) { url.setCustomValidity("Поддерживаются адреса HTTP и HTTPS. Проверь адрес сайта."); url.reportValidity(); return; }
       url.setCustomValidity("");
-      const oldIcon = settings.bookmarks[index].icon || "";
+      const target = currentIndex();
+      if (target < 0) return;
+      const current = settings.bookmarks[target];
+      const oldIcon = current.icon || "";
       const nextIcon = replaceIcon ? icon.value.trim() : oldIcon.startsWith("data:image/") ? oldIcon : icon.value.trim();
-      settings.bookmarks[index] = { ...settings.bookmarks[index], name: name.value.trim() || "Сайт", url: nextUrl, color: color.value, icon: nextIcon };
+      const values = { name: name.value.trim() || "Сайт", url: nextUrl, color: color.value, icon: nextIcon };
+      const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => !sameValue(value, lastValues[key])));
+      settings.bookmarks[target] = { ...current, ...changes };
+      Object.assign(lastValues, values);
       url.value = nextUrl;
       refreshPreview();
       renderBookmarks(); await saveSettings();
@@ -2220,15 +2376,23 @@ function renderBookmarkSettings(content) {
       if (!file) return;
       if (file.size > 256 * 1024) { showToast("Иконка должна быть меньше 256 КБ"); uploadIcon.value = ""; return; }
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { showToast("Поддерживаются PNG, JPG и WebP"); uploadIcon.value = ""; return; }
-      const uploadTarget = settings.bookmarks[index];
+      const uploadTarget = bookmark.id;
       const reader = new FileReader();
       reader.onload = async () => {
-        const currentIndex = settings.bookmarks.indexOf(uploadTarget);
-        if (currentIndex === -1) { showToast("Сайт изменён. Выбери изображение ещё раз."); return; }
-        settings.bookmarks[currentIndex].icon = String(reader.result);
+        const target = settings.bookmarks.findIndex(item => item.id === uploadTarget);
+        if (target === -1) { showToast("Сайт удалён. Выбери изображение ещё раз."); return; }
+        const previousIcon = settings.bookmarks[target].icon || "";
+        const nextIcon = String(reader.result);
+        settings.bookmarks[target].icon = nextIcon;
         icon.value = "";
         renderBookmarks();
-        await saveSettings();
+        if (!await saveSettings()) {
+          const current = settings.bookmarks.find(item => item.id === uploadTarget);
+          if (current?.icon === nextIcon) current.icon = previousIcon;
+          icon.value = previousIcon.startsWith("data:image/") ? "" : previousIcon;
+          renderBookmarks(); refreshPreview(); return;
+        }
+        lastValues.icon = nextIcon;
         refreshPreview();
         showToast("Иконка обновлена");
       };
@@ -2236,16 +2400,21 @@ function renderBookmarkSettings(content) {
       reader.readAsDataURL(file);
     });
     resetIcon.addEventListener("click", async () => {
-      settings.bookmarks[index].icon = "";
+      const target = currentIndex();
+      if (target < 0) return;
+      settings.bookmarks[target].icon = "";
+      lastValues.icon = "";
       icon.value = "";
       refreshPreview();
       renderBookmarks();
       await saveSettings();
     });
-    remove.addEventListener("click", () => removeBookmark(index));
+    remove.addEventListener("click", () => removeBookmark(currentIndex()));
     const moveUp = el("button", "bookmark-tool-button", "↑"); moveUp.type = "button"; moveUp.title = "Переместить выше"; moveUp.setAttribute("aria-label", "Переместить выше: " + bookmark.name); moveUp.disabled = index === 0;
     const moveDown = el("button", "bookmark-tool-button", "↓"); moveDown.type = "button"; moveDown.title = "Переместить ниже"; moveDown.setAttribute("aria-label", "Переместить ниже: " + bookmark.name); moveDown.disabled = index === bookmarks.length - 1;
     const move = async (direction) => {
+      const index = currentIndex();
+      if (index < 0) return;
       const target = index + direction;
       if (target < 0 || target >= settings.bookmarks.length) return;
       [settings.bookmarks[index], settings.bookmarks[target]] = [settings.bookmarks[target], settings.bookmarks[index]];
@@ -2269,7 +2438,7 @@ function renderBookmarkSettings(content) {
   add.disabled = bookmarks.length >= 24;
   add.addEventListener("click", async () => {
     if (settings.bookmarks.length >= 24) return;
-    settings.bookmarks.push({ name: "Новый сайт", url: "", color: "#667a82" });
+    settings.bookmarks.push({ id: newItemId(), name: "Новый сайт", url: "", color: "#667a82" });
     await saveSettings(); renderBookmarks(); renderDrawer();
     const inputs = $$(".bookmark-edit-row input", $("#drawerContent")); inputs.at(-2)?.focus(); inputs.at(-2)?.select();
   });
@@ -2787,8 +2956,22 @@ function setupEvents() {
       if (selected && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault(); rememberLayout();
         const cell = settings.widgetLayout[selected.dataset.layoutItem];
-        cell.x = Math.max(1, Math.min(25-cell.w, cell.x + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0)));
-        cell.y = Math.max(1, Math.min(13-(cell.h || 1), cell.y + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0)));
+        const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (event.shiftKey) {
+          cell.w = Math.max(1, Math.min(25 - cell.x, cell.w + dx));
+          if (dy && selected.dataset.layoutItem !== "bookmarks") {
+            const canvas = $(".canvas");
+            const style = getComputedStyle(canvas);
+            const row = (canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / 12;
+            const height = cell.h || Math.max(1, Math.round(selected.getBoundingClientRect().height / row));
+            cell.h = Math.max(1, Math.min(13 - cell.y, height + dy));
+          }
+        } else {
+          cell.x = Math.max(1, Math.min(25-cell.w, cell.x + dx));
+          cell.y = Math.max(1, Math.min(13-(cell.h || 1), cell.y + dy));
+        }
+        $("#editorSelection").textContent = `${LAYOUT_LABELS[selected.dataset.layoutItem]} · ${cell.w} × ${cell.h || "авто"} · колонка ${cell.x}, ряд ${cell.y}`;
         renderWidgetLayout(); saveSettings(); return;
       }
     }

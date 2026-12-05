@@ -454,9 +454,9 @@ body[data-layout-mode="stack"] #leftStack > [data-layout-item] {
   min-height: 0;
   padding: 15px;
   border-radius: var(--r-card);
-  /* Высота всегда по содержимому (см. renderWidgetLayout) — закладок больше, чем
-     влезает: карточка растёт вместе с ними, без прокрутки и обрезки. */
-  overflow: hidden;
+  /* Grow with content up to the available canvas height, then scroll inside. */
+  overflow-x: hidden;
+  overflow-y: auto;
   cursor: default;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, .2) transparent;

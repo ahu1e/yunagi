@@ -1,12 +1,12 @@
 {
   "name": "yunagi-newtab",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "private": true,
   "description": "Local-first Chrome new tab extension",
   "scripts": {
     "check": "node scripts/check.cjs",
-    "test": "node tests/settings-weather.cjs && node tests/layout-editor.cjs && node tests/bookmark-actions.cjs && node tests/snow-drifts.cjs && node tests/snowfall.cjs",
-    "test:browser": "node tests/browser.cjs",
+    "test": "node tests/settings-weather.cjs && node tests/storage-concurrency.cjs && node tests/layout-editor.cjs && node tests/bookmark-actions.cjs && node tests/snow-drifts.cjs && node tests/snowfall.cjs",
+    "test:browser": "node tests/browser.cjs && node tests/audit-regressions.cjs && node tests/extension-storage.cjs",
     "release": "node scripts/package.cjs"
   },
   "devDependencies": {
