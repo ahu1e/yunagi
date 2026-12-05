@@ -232,7 +232,12 @@ const server = http.createServer((req, res) => {
       return {before,after,landed};
     },ledge);
     assert.ok(collision.after>collision.before && collision.landed,'falling flakes land and restart above the viewport');
-    const initialSnow=await page.evaluate(()=>[...snowDrifts.surfaces.values()][0].heights.reduce((a,b)=>a+b,0));
+    const initialSnow=await page.evaluate(()=>{
+      // Isolate pointer redistribution from ambient snowfall: a single new flake
+      // can add more than the 2% mass tolerance while the mouse is moving.
+      cancelAnimationFrame(snowFrame);snowFrame=0;snowLastFrame=0;
+      return [...snowDrifts.surfaces.values()][0].heights.reduce((a,b)=>a+b,0);
+    });
     await page.evaluate(rect=>{
       // Keep this brushing fixture below saturation; full-bank overflow has its
       // own regression tests and would introduce falling snow before the brush.
@@ -248,7 +253,7 @@ const server = http.createServer((req, res) => {
       await page.waitForTimeout(30);
       await page.mouse.move(ledge.x+ledge.width*(.42+.02*i),ledge.y-4);
     }
-    const stirred=await page.evaluate(()=>({profile:Array.from(snowDrifts.surfaces.get('[data-layout-item="weather"]').heights),debris:snowDrifts.debris.length}));
+    const stirred=await page.evaluate(()=>{snowDrifts.draw(0);return {profile:Array.from(snowDrifts.surfaces.get('[data-layout-item="weather"]').heights),debris:snowDrifts.debris.length};});
     assert.equal(stirred.debris,0,'center stirring does not spawn falling snow');
     assert.ok(Math.abs(stirred.profile.reduce((a,b)=>a+b,0)-loadedSnow)<loadedSnow*.02,'center stirring preserves snow volume');
     assert.notDeepEqual(stirred.profile,profileBefore,'center motion reshapes snow');
@@ -266,12 +271,13 @@ const server = http.createServer((req, res) => {
     assert.ok(powder>0 && powder<=5,'rapid pointer contact raises a small puff');
     await page.mouse.move(ledge.x-25,ledge.y-4);
     await page.mouse.move(ledge.x+ledge.width+25,ledge.y-4,{steps:16});
-    const brushed=await page.evaluate(()=>({mass:snowDrifts.surfaces.get('[data-layout-item="weather"]').heights.reduce((a,b)=>a+b,0),debris:snowDrifts.debris.length,spills:snowDrifts.spills.length}));
+    const brushed=await page.evaluate(()=>{snowDrifts.draw(0);return {mass:snowDrifts.surfaces.get('[data-layout-item="weather"]').heights.reduce((a,b)=>a+b,0),debris:snowDrifts.debris.length,spills:snowDrifts.spills.length};});
     assert.ok(brushed.mass<loadedSnow*.03,'one pointer sweep pushes the whole bank off the ledge '+JSON.stringify({loadedSnow,brushed}));
     assert.ok(brushed.spills>0 && brushed.spills<=12,'brush creates a stream from the ledge');
     assert.ok(brushed.debris<=140,'falling fragments stay bounded');
     assert.equal(await page.locator('#buildSnowman').count(),0);
     await page.screenshot({animations:'disabled',path:path.join(root,'.test-artifacts','snow-after-brush.png')});
+    await page.evaluate(()=>setSnowEffect(true));
     assert.equal(await page.locator('#snowDriftCanvas').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
     await page.locator('.weather-card').click();
     await page.locator('#weatherPanel').waitFor({state:'visible'});

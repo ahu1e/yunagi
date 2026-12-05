@@ -86,7 +86,7 @@ body.foreground-active.layout-preview [data-layout-item][data-depth-behind="true
 .profile-switcher-button > svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .profile-switcher-button[aria-expanded="true"] { background: rgba(255,255,255,.1); }
 .profile-switcher-button[aria-disabled="true"] { opacity: .5; cursor: progress; }
-.profile-menu {
+.profile-menu.glass {
   position: fixed;
   z-index: 30;
   left: 12px;
@@ -97,6 +97,8 @@ body.foreground-active.layout-preview [data-layout-item][data-depth-behind="true
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: 17px;
+  /* Viewport coordinates must update immediately, including in reduced motion. */
+  transition-property: none;
 }
 .profile-menu[hidden] { display: none; }
 .profile-menu-option {

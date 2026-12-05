@@ -9,6 +9,7 @@ const {createBrowserFixture, root} = require('./browser-fixture.cjs');
   const selected = id => page.waitForFunction(id => settings.activeProfileId === id && !document.querySelector('#profileSwitcher').disabled, id);
   const bounds = async (width, height) => {
     await settle();
+    assert.equal(await menu.evaluate(n => getComputedStyle(n).position), 'fixed', 'profile list stays anchored to the viewport despite shared glass styles');
     const rect = await menu.boundingBox();
     assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1, `profile list stays inside ${width}×${height}: ${JSON.stringify(rect)}`);
     assert.equal(await menu.evaluate(n => n.scrollWidth <= n.clientWidth + 1), true, 'long profile names do not widen the popup');
@@ -64,13 +65,24 @@ const {createBrowserFixture, root} = require('./browser-fixture.cjs');
     assert.ok((await trigger.getAttribute('aria-label')).includes(longName));
     fs.mkdirSync(path.join(root, '.test-artifacts'), {recursive: true});
     await page.locator('#toast').evaluate(n => n.classList.remove('visible'));
-    for (const width of [1440, 800, 390, 320]) {
-      await page.setViewportSize({width, height: 720}); await settle();
-      await trigger.click(); await bounds(width, 720);
-      assert.equal(await menu.evaluate(n => n.parentElement === document.body), true, 'listbox escapes the widget stacking context');
-      if (width === 320) await page.screenshot({path: path.join(root, '.test-artifacts/profile-picker-compact.png')});
-      await trigger.press('Escape');
+    for (const reducedMotion of ['reduce', 'no-preference']) {
+      await page.emulateMedia({reducedMotion});
+      for (const [width, height] of [[1440, 900], [1440, 720], [800, 720], [390, 720], [320, 720]]) {
+        await page.setViewportSize({width, height}); await settle();
+        const placement = await trigger.evaluate(n => {
+          n.click();
+          const popup = document.querySelector('#profileMenu'), rect = popup.getBoundingClientRect();
+          return {x: rect.x, y: rect.y, left: parseFloat(popup.style.left), top: parseFloat(popup.style.top)};
+        });
+        assert.ok(Math.abs(placement.x - placement.left) < 1 && Math.abs(placement.y - placement.top) < 1,
+          `profile list opens at its new coordinates immediately (${reducedMotion}, ${width}×${height}): ${JSON.stringify(placement)}`);
+        await bounds(width, height);
+        assert.equal(await menu.evaluate(n => n.parentElement === document.body), true, 'listbox escapes the widget stacking context');
+        if (width === 320) await page.screenshot({path: path.join(root, '.test-artifacts/profile-picker-compact.png')});
+        await trigger.press('Escape');
+      }
     }
+    await page.emulateMedia({reducedMotion: 'reduce'});
     await page.setViewportSize({width: 1440, height: 900}); await settle();
     await page.evaluate(async () => {
       const canvas = document.createElement('canvas'); canvas.width = 1440; canvas.height = 900;

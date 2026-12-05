@@ -63,7 +63,7 @@
 <details>
 <summary>Посмотреть игру</summary>
 <br>
-<img src="docs/assets/game2048.webp" alt="2048 в yunagi: стеклянное игровое поле, мягкие зелёные и песочные плитки, счёт и рекорд" width="100%">
+<img src="docs/assets/game2048.webp" alt="2048 в yunagi: тёмное поле, разноцветные плитки с контрастными цифрами, счёт и рекорд" width="100%">
 </details>
 
 ## Установка
