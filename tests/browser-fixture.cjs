@@ -52,6 +52,11 @@ async function createBrowserFixture() {
         set:async patch=>{
           if (__failNextWrites) {__failNextWrites--;throw Error('Simulated write failure');}
           const event=__notify(patch);__syncEvents.push(event);await event;
+        },
+        remove:async keys=>{
+          const names=typeof keys==='string'?[keys]:keys;
+          await __notify(Object.fromEntries(names.map(key=>[key,undefined])));
+          names.forEach(key=>delete __stored[key]);
         }
       },onChanged:{addListener:listener=>listeners.push(listener)}};
       window.__cspViolations=[];

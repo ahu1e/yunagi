@@ -5,6 +5,11 @@
 setTimeout(() => document.body.classList.add("assets-ready"), 2000);
 
 const DEFAULTS = {
+  profiles: [{ id: "personal", name: "Личное" }, { id: "work", name: "Работа" }, { id: "study", name: "Учёба" }, { id: "rest", name: "Отдых" }],
+  activeProfileId: "personal",
+  ambientSound: "rain",
+  ambientVolume: 35,
+  ambientSleepMinutes: 0,
   bookmarks: [
     { id: "legacy-bookmarks-0", name: "YouTube", url: "https://youtube.com", color: "#d34b4b" },
     { id: "legacy-bookmarks-1", name: "Spotify", url: "https://open.spotify.com", color: "#4e946b" },
@@ -39,7 +44,8 @@ const DEFAULTS = {
     bookmarks: { x: 1, y: 3, w: 1, h: 0 },
     date: { x: 22, y: 1, w: 2, h: 0 },
     clock: { x: 22, y: 3, w: 2, h: 0 },
-    search: { x: 8, y: 10, w: 10, h: 0 }
+    search: { x: 8, y: 10, w: 10, h: 0 },
+    tools: { x: 9.5, y: 12, w: 7, h: 0 }
   },
   showCaption: true,
   snowEnabled: false,
@@ -181,6 +187,7 @@ let saveQueue = Promise.resolve();
 const pendingStorageKeys = new Map();
 const deferredStorageKeys = new Set();
 const failedListBases = new Map();
+let profileReloadPending = false;
 const LIST_LIMITS = { bookmarks: 24, focusTasks: 12 };
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -276,6 +283,7 @@ function migrateWidgetLayout(layout) {
 }
 
 function saveSettings(options = {}) {
+  const sourceProfile = settings.activeProfileId || "personal";
   const patch = {};
   const base = {};
   for (const key of Object.keys(LIST_LIMITS)) {
@@ -295,9 +303,11 @@ function saveSettings(options = {}) {
     try {
       await withSettingsLock(async () => {
         const listKeys = Object.keys(patch).filter(key => Object.hasOwn(LIST_LIMITS, key));
-        const stored = globalThis.chrome?.storage?.local
-          ? listKeys.length ? await chrome.storage.local.get(listKeys) : {}
+        let stored = globalThis.chrome?.storage?.local
+          ? await chrome.storage.local.get([...listKeys, "activeProfileId"])
           : JSON.parse(localStorage.getItem("yunagi-settings") || "{}");
+        const inactive = !options.replaceLists && stored.activeProfileId && stored.activeProfileId !== sourceProfile;
+        if (inactive && globalThis.YunagiProfiles) stored = await YunagiProfiles.snapshot(sourceProfile);
         const committed = structuredClone(patch);
         for (const key of listKeys) {
           const original = failedListBases.get(key) || base[key] || [];
@@ -305,7 +315,8 @@ function saveSettings(options = {}) {
             identifyList(original, key), patch[key], identifyList(stored[key] ?? original, key));
           if (committed[key].length > LIST_LIMITS[key]) throw new Error(`Достигнут лимит списка (${LIST_LIMITS[key]}). Изменения не сохранены.`);
         }
-        if (globalThis.chrome?.storage?.local) await chrome.storage.local.set(committed);
+        if (globalThis.YunagiProfiles) await YunagiProfiles.persist(committed, sourceProfile, inactive, stored);
+        else if (globalThis.chrome?.storage?.local) await chrome.storage.local.set(committed);
         else localStorage.setItem("yunagi-settings", JSON.stringify({ ...stored, ...committed }));
         const mergedKeys = [];
         for (const [key, value] of Object.entries(committed)) {
@@ -334,7 +345,10 @@ function saveSettings(options = {}) {
         else pendingStorageKeys.delete(key);
       }
       const keys = [...deferredStorageKeys].filter(key => !pendingStorageKeys.has(key));
-      if (keys.length && globalThis.chrome?.storage?.local) {
+      if (profileReloadPending && !pendingStorageKeys.size && globalThis.YunagiProfiles) {
+        profileReloadPending = false; deferredStorageKeys.clear();
+        await YunagiProfiles.reload();
+      } else if (keys.length && globalThis.chrome?.storage?.local) {
         keys.forEach(key => deferredStorageKeys.delete(key));
         try {
           const latest = await chrome.storage.local.get(keys);
@@ -356,9 +370,16 @@ function refreshSettingsView(keys = Object.keys(DEFAULTS)) {
   if (keys.includes("focusTasks")) renderFocusTasks();
   setSnowEffect(isSnowEffectActive());
   resetIdleTimer(true);
+  globalThis.YunagiFeatures?.settingsChanged(keys);
 }
 
 async function applySettingsChanges(changes) {
+    if (changes.activeProfileId && changes.activeProfileId.newValue !== settings.activeProfileId && globalThis.YunagiProfiles) {
+      flushPendingSave();
+      if (pendingStorageKeys.size) { profileReloadPending = true; return; }
+      await YunagiProfiles.reload(); return;
+    }
+    if (profileReloadPending) return;
     const changedKeys = [];
     let weatherChanged = false;
     for (const [key, change] of Object.entries(changes)) {
@@ -509,7 +530,8 @@ const WIDGET_LAYOUT_DEFAULTS = {
   bookmarks: { x: 1, y: 3, w: 1, h: 0 },
   date: { x: 23, y: 1, w: 2, h: 0 },
   clock: { x: 23, y: 3, w: 2, h: 0 },
-  search: { x: 8, y: 10, w: 10, h: 0 }
+  search: { x: 8, y: 10, w: 10, h: 0 },
+  tools: { x: 9.5, y: 12, w: 7, h: 0 }
 };
 
 // Размеры закладок — должны совпадать с CSS (.bookmarks-card, .bookmark-grid):
@@ -560,15 +582,16 @@ function renderWidgetLayout() {
     const key = item.dataset.layoutItem;
     item.hidden = Array.isArray(settings.hiddenWidgets) && settings.hiddenWidgets.includes(key);
     if (item.hidden) return;
+    if (key === "tools" && mode !== "custom") return;
     const layout = settings.widgetLayout?.[key] || WIDGET_LAYOUT_DEFAULTS[key];
     if (!layout) return;
     item.classList.toggle("is-single-column", key === "bookmarks" && bookmarkColumns === 1);
-    const scale = key === "search" ? 1 : widgetScale(key);
+    const scale = key === "search" || key === "tools" ? 1 : widgetScale(key);
     // Погода, дата и часы живут в одной сеточной ячейке — одинаковая ширина
     // (192px совпадает с карточкой закладок из трёх колонок) даёт ровные колонки
     // вместо лесенки по краям.
     const naturalWidth = key === "weather" || key === "date" || key === "clock" ? 192 : 84;
-    const minimumWidth = key === "search" ? Math.min(260, canvasWidth) : key === "bookmarks" ? bookmarkNaturalWidth * scale : naturalWidth * scale;
+    const minimumWidth = key === "tools" ? Math.min(240, canvasWidth) : key === "search" ? Math.min(260, canvasWidth) : key === "bookmarks" ? bookmarkNaturalWidth * scale : naturalWidth * scale;
     const width = key === "search" && mode === "free"
       ? Math.min(540, canvasWidth)
       : key === "bookmarks" && mode !== "stack"
@@ -580,9 +603,9 @@ function renderWidgetLayout() {
     item.style.setProperty("--layout-scale", String(scale));
     item.style.width = `${width / scale}px`;
     // Закладки растут по содержимому, а maxHeight ниже ограничивает их холстом.
-    const fixedHeight = key === "bookmarks" ? "" : height ? `${height / scale}px` : "";
+    const fixedHeight = key === "bookmarks" || key === "tools" ? "" : height ? `${height / scale}px` : "";
     item.style.height = fixedHeight;
-    item.style.minHeight = "";
+    item.style.minHeight = key === "tools" && height ? `${height}px` : "";
     const desiredTop = padTop + ((layout.y - 1) / 12) * canvasHeight;
     if (key === "bookmarks") item.style.maxHeight = mode === "stack"
       ? "" : `${Math.max(64, padTop + canvasHeight - desiredTop) / scale}px`;
@@ -596,14 +619,15 @@ function renderWidgetLayout() {
       : anchorRight ? cellRight - width : cellLeft;
     const left = Math.min(Math.max(rawLeft, padLeft), padLeft + canvasWidth - width);
     item.style.left = `${left}px`;
-    positionedItems.push({ item, desiredTop, padTop, canvasHeight });
+    positionedItems.push({ item, desiredTop, padTop, canvasHeight, key, layout });
   });
   // Apply all size writes before reading dimensions, so layout is calculated only once.
   // Берём фактическую высоту из layout: у закладок она может быть больше заданной
   // (высота задана как минимум, сверху — ограничение по низу холста).
-  const finalPositions = positionedItems.map(({ item, desiredTop, padTop: top, canvasHeight: availableHeight }) => {
+  const finalPositions = positionedItems.map(({ item, desiredTop, padTop: top, canvasHeight: availableHeight, key, layout }) => {
     const visibleHeight = item.getBoundingClientRect().height;
     const maxTop = Math.max(top, top + availableHeight - visibleHeight);
+    if (key === "tools") desiredTop = top + (layout.y - 1) / 11 * (maxTop - top);
     return { item, top: Math.max(top, Math.min(desiredTop, maxTop)) };
   });
   for (const { item, top } of finalPositions) item.style.top = `${top}px`;
@@ -638,7 +662,7 @@ function preserveSearchGeometry() {
 }
 
 function setLayoutMode(mode) {
-  if (mode === "custom") preserveSearchGeometry();
+  if (mode === "custom") { preserveSearchGeometry(); preserveToolsGeometry(); }
   settings.layoutMode = mode;
   if (mode === "stack") {
     settings.widgetLayout.weather = { ...settings.widgetLayout.weather, x: 2, y: 3, h: 0 };
@@ -670,7 +694,7 @@ function updateLayoutGuides() {
   vertical.hidden = horizontal.hidden = true;
   if (!active || !document.body.classList.contains("layout-editing")) return;
   const cell = settings.widgetLayout[active.dataset.layoutItem];
-  if (cell) $("#editorSelection").textContent = LAYOUT_LABELS[active.dataset.layoutItem] + " · " + cell.w + " × " + (cell.h || "авто") + " · колонка " + cell.x + ", ряд " + cell.y;
+  if (cell) $("#editorSelection").textContent = layoutDescription(active.dataset.layoutItem);
   const rect = active.getBoundingClientRect();
   for (const other of document.querySelectorAll('[data-layout-item]:not([hidden])')) {
     if (other === active) continue;
@@ -683,7 +707,24 @@ function updateLayoutGuides() {
     }
   }
 }
-const LAYOUT_LABELS = { weather: "Погода", bookmarks: "Избранное", date: "Дата", clock: "Часы", search: "Поиск" };
+const LAYOUT_LABELS = { weather: "Погода", bookmarks: "Избранное", date: "Дата", clock: "Часы", search: "Поиск", tools: "Инструменты" };
+function layoutDescription(key) {
+  const cell = settings.widgetLayout[key], number = value => Math.round(value * 100) / 100;
+  return `${LAYOUT_LABELS[key]} · ${number(cell.w)} × ${cell.h ? number(cell.h) : "авто"} · колонка ${number(cell.x)}, ряд ${number(cell.y)}`;
+}
+
+function preserveToolsGeometry() {
+  if (settings.layoutMode === "custom") return;
+  const tools = $('[data-layout-item="tools"]'), canvas = $(".canvas");
+  if (!tools || tools.hidden || !canvas) return;
+  const rect = tools.getBoundingClientRect(), style = getComputedStyle(canvas);
+  const left = parseFloat(style.paddingLeft) || 0, top = parseFloat(style.paddingTop) || 0;
+  const width = canvas.clientWidth - left - (parseFloat(style.paddingRight) || 0);
+  const travel = canvas.clientHeight - top - (parseFloat(style.paddingBottom) || 0) - rect.height;
+  if (width <= 0 || travel <= 0) return;
+  const w = Math.min(24, rect.width / width * 24);
+  settings.widgetLayout.tools = { x: Math.max(1, Math.min(25 - w, 1 + (rect.left - left) / width * 24)), y: Math.max(1, Math.min(12, 1 + (rect.top - top) / travel * 11)), w, h: 0 };
+}
 
 function toggleLayoutEditor(enabled = !document.body.classList.contains("layout-editing")) {
   if (enabled && !document.body.classList.contains("layout-editing")) {
@@ -691,11 +732,13 @@ function toggleLayoutEditor(enabled = !document.body.classList.contains("layout-
     $("#undoLayoutEdit").disabled = true;
     layoutEditorSnapshot = { layoutMode: settings.layoutMode, widgetLayout: structuredClone(settings.widgetLayout) };
     preserveSearchGeometry();
+    preserveToolsGeometry();
     toggleWeatherPanel(false);
     hideIdleClock();
     clearTimeout(idleTimer);
   }
   document.body.classList.toggle("layout-editing", enabled);
+  const toolsControls = $(".workspace-tool-controls"); if (toolsControls) toolsControls.inert = enabled;
   $("#layoutEditBar").inert = !enabled;
   if (enabled) settings.layoutMode = "custom";
   else {
@@ -711,7 +754,8 @@ function toggleLayoutEditor(enabled = !document.body.classList.contains("layout-
 function setupWidgetEditor() {
   $$('[data-layout-item]').forEach((item) => {
     const label = LAYOUT_LABELS[item.dataset.layoutItem];
-    const drag = el("span", "layout-drag-handle");
+    const drag = el(item.dataset.layoutItem === "tools" ? "button" : "span", "layout-drag-handle");
+    if (item.dataset.layoutItem === "tools") drag.type = "button";
     drag.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01"/></svg>';
     drag.append(el("span", "", label));
     const resize = el("span", "layout-resize-handle");
@@ -742,7 +786,7 @@ function setupWidgetEditor() {
       $$(".is-layout-selected").forEach((other) => other.classList.remove("is-layout-selected"));
       item.classList.add("is-layout-active", "is-layout-selected");
       document.body.classList.add("layout-dragging");
-      const describe = () => { const cell = settings.widgetLayout[key]; $("#editorSelection").textContent = LAYOUT_LABELS[key] + " · " + cell.w + " × " + (cell.h || "авто") + " · колонка " + cell.x + ", ряд " + cell.y; };
+      const describe = () => { $("#editorSelection").textContent = layoutDescription(key); };
       describe();
       const move = (pointer) => {
         const dx = Math.round((pointer.clientX - pointerX) / col);
@@ -1448,10 +1492,10 @@ function resetIdleTimer(force = false) {
   if (!force && now - lastIdleResetAt < 300) return;
   clearTimeout(idleTimer);
   idleTimer = 0;
-  if (weatherPanelOpen || document.body.classList.contains("layout-editing") || !settings.idleClockDelay || document.hidden || document.body.classList.contains("focus-mode") || document.body.classList.contains("drawer-open")) return;
+  if (weatherPanelOpen || document.querySelector(".workspace-dialog[open]") || document.body.classList.contains("layout-editing") || !settings.idleClockDelay || document.hidden || document.body.classList.contains("focus-mode") || document.body.classList.contains("drawer-open")) return;
   lastIdleResetAt = now;
   idleTimer = setTimeout(() => {
-    if (document.hidden || document.body.classList.contains("focus-mode") || document.body.classList.contains("drawer-open")) return;
+    if (document.hidden || document.querySelector(".workspace-dialog[open]") || document.body.classList.contains("focus-mode") || document.body.classList.contains("drawer-open")) return;
     document.body.classList.add("idle-mode");
     $("#idleOverlay").setAttribute("aria-hidden", "false");
   }, Number(settings.idleClockDelay) * 1000);
@@ -1715,7 +1759,7 @@ function renderTabSettings(content) {
   }
   presets.append(presetButtons);
   const widgets = makeSection("Виджеты на вкладке");
-  for (const [key, label] of [["weather", "Погода"], ["bookmarks", "Избранное"], ["date", "Дата"], ["clock", "Часы"], ["search", "Поиск"]]) {
+  for (const [key, label] of [["weather", "Погода"], ["bookmarks", "Избранное"], ["date", "Дата"], ["clock", "Часы"], ["search", "Поиск"], ["tools", "Профили и трекер"]]) {
     const toggle = makeToggle(!settings.hiddenWidgets?.includes(key), "Показывать: " + label);
     toggle.input.addEventListener("change", () => {
       const hidden = new Set(Array.isArray(settings.hiddenWidgets) ? settings.hiddenWidgets : []);
@@ -1824,10 +1868,12 @@ function renderBackgroundSettings(content) {
     if (!file) return;
     if (file.size > 8 * 1024 * 1024) { showToast("Выбери изображение до 8 МБ"); fileInput.value = ""; return; }
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { showToast("Поддерживаются JPG, PNG и WebP"); fileInput.value = ""; return; }
+    const sourceProfile = settings.activeProfileId;
     const reader = new FileReader();
     reader.onload = async () => {
       try {
         const customWallpaper = await optimizeWallpaper(String(reader.result));
+        if (settings.activeProfileId !== sourceProfile) { showToast("Профиль изменился. Выбери изображение ещё раз."); return; }
         await commitMediaSettings({ customWallpaper }, "Новые обои установлены");
       } catch { showToast("Не удалось открыть изображение"); }
     };
@@ -1923,8 +1969,10 @@ function renderBackgroundSettings(content) {
     if (!["video/mp4", "video/webm"].includes(videoType)) {
       showToast("Поддерживаются только MP4 и WebM"); videoInput.value = ""; return;
     }
+    const sourceProfile = settings.activeProfileId;
     const reader = new FileReader();
     reader.onload = async () => {
+      if (settings.activeProfileId !== sourceProfile) { showToast("Профиль изменился. Выбери видео ещё раз."); return; }
       await commitMediaSettings({ customVideo: String(reader.result), hasCustomVideo: true, videoEnabled: true }, "Видеообои готовы");
     };
     reader.onerror = () => showToast("Не удалось прочитать видео");
@@ -2056,16 +2104,21 @@ async function exportSettingsBackup() {
 }
 
 async function performExportSettingsBackup() {
-  const backupSettings = { ...settings };
-  if (settings.hasCustomVideo && !backupSettings.customVideo && globalThis.chrome?.storage?.local) {
+  flushPendingSave();
+  if (!await saveSettings()) throw Error("Не удалось сохранить текущие изменения.");
+  const workspace = await globalThis.YunagiProfiles?.exportWorkspace();
+  const backupSettings = workspace?.settings || { ...settings };
+  if (!workspace && settings.hasCustomVideo && !backupSettings.customVideo && globalThis.chrome?.storage?.local) {
     const media = await chrome.storage.local.get("customVideo");
     backupSettings.customVideo = media.customVideo || "";
   }
   const backup = {
     format: "yunagi-backup",
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    settings: backupSettings
+    settings: backupSettings,
+    profileArchives: workspace?.profileArchives || [],
+    tracker: await globalThis.YunagiFeatures?.request() || null
   };
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -2090,6 +2143,7 @@ function normalizeBookmarkUrl(value) {
 
 function normalizeImportedSettings(source) {
   const input = source && typeof source === "object" ? source : {};
+  const profiles = globalThis.YunagiProfiles?.normalize(input.profiles) || structuredClone(DEFAULTS.profiles);
   const bookmarks = identifyList((Array.isArray(input.bookmarks) ? input.bookmarks : DEFAULTS.bookmarks).slice(0, 24).map((bookmark) => {
     const url = normalizeBookmarkUrl(bookmark?.url) || "";
     const possibleIcon = typeof bookmark?.icon === "string" ? bookmark.icon : "";
@@ -2119,6 +2173,11 @@ function normalizeImportedSettings(source) {
   const taskList = Array.isArray(input.focusTasks) ? input.focusTasks : [];
   return {
     ...DEFAULTS,
+    profiles,
+    activeProfileId: profiles.some(p => p.id === input.activeProfileId) ? input.activeProfileId : profiles[0].id,
+    ambientSound: ["rain", "forest", "cafe", "wind"].includes(input.ambientSound) ? input.ambientSound : "rain",
+    ambientVolume: clamp(input.ambientVolume, 0, 100, 35),
+    ambientSleepMinutes: [0, 15, 30, 60, 120].includes(Number(input.ambientSleepMinutes)) ? Number(input.ambientSleepMinutes) : 0,
     bookmarks,
     engine: Object.hasOwn(ENGINES, input.engine) ? input.engine : DEFAULTS.engine,
     city: String(input.city || DEFAULTS.city).trim().slice(0, 70) || DEFAULTS.city,
@@ -2172,16 +2231,24 @@ function normalizeImportedSettings(source) {
 async function importSettingsBackup(input) {
   const file = input.files?.[0];
   if (!file) return;
-  if (file.size > 40 * 1024 * 1024) { showToast("Резервная копия слишком большая"); input.value = ""; return; }
+  if (file.size > 320 * 1024 * 1024) { showToast("Резервная копия слишком большая"); input.value = ""; return; }
   const reader = new FileReader();
   reader.onload = async () => {
     try {
       const parsed = JSON.parse(String(reader.result));
       if (!["yunagi-backup", "yukinagi-backup"].includes(parsed.format) || !parsed.settings) throw new Error("Это не резервная копия yunagi");
-      if (parsed.version !== 1) throw new Error("Версия резервной копии не поддерживается");
+      if (![1, 2].includes(parsed.version)) throw new Error("Версия резервной копии не поддерживается");
+      flushPendingSave();
+      await saveQueue;
       const previous = settings;
-      settings = normalizeImportedSettings(parsed.settings);
-      if (!await saveSettings({ includeMedia: true, replaceLists: true })) { settings = previous; throw new Error("Не удалось сохранить резервную копию. Проверь свободное место и повтори импорт."); }
+      if (globalThis.YunagiProfiles) {
+        await YunagiProfiles.restore(parsed.settings, parsed.profileArchives, parsed.version === 1);
+        await loadSettings();
+      } else {
+        settings = normalizeImportedSettings(parsed.settings);
+        if (!await saveSettings({ includeMedia: true, replaceLists: true })) { settings = previous; throw new Error("Не удалось сохранить резервную копию. Проверь свободное место и повтори импорт."); }
+      }
+      if (parsed.tracker && globalThis.YunagiFeatures) await YunagiFeatures.request({ type: "import", state: parsed.tracker });
       renderAppearance();
       renderBookmarks();
       updateEngineButton();
@@ -2191,6 +2258,7 @@ async function importSettingsBackup(input) {
       renderFocusTasks();
       setSnowEffect(isSnowEffectActive());
       renderDrawer();
+      globalThis.YunagiFeatures?.profileChanged();
       showToast("Настройки восстановлены");
     } catch (error) {
       showToast(error instanceof SyntaxError ? "Файл резервной копии повреждён" : error.message || "Не удалось импортировать файл");
@@ -2377,8 +2445,10 @@ function renderBookmarkSettings(content) {
       if (file.size > 256 * 1024) { showToast("Иконка должна быть меньше 256 КБ"); uploadIcon.value = ""; return; }
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { showToast("Поддерживаются PNG, JPG и WebP"); uploadIcon.value = ""; return; }
       const uploadTarget = bookmark.id;
+      const sourceProfile = settings.activeProfileId;
       const reader = new FileReader();
       reader.onload = async () => {
+        if (settings.activeProfileId !== sourceProfile) { showToast("Профиль изменился. Выбери значок ещё раз."); return; }
         const target = settings.bookmarks.findIndex(item => item.id === uploadTarget);
         if (target === -1) { showToast("Сайт удалён. Выбери изображение ещё раз."); return; }
         const previousIcon = settings.bookmarks[target].icon || "";
@@ -2948,6 +3018,7 @@ function setupEvents() {
     document.documentElement.style.setProperty("--parallax-y", "0px");
   });
   document.addEventListener("keydown", (event) => {
+    if (globalThis.YunagiFeatures?.handleKey(event)) return;
     resetIdleTimer(true);
     const editingText = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (document.body.classList.contains("layout-editing") && !editingText) {
@@ -2971,7 +3042,7 @@ function setupEvents() {
           cell.x = Math.max(1, Math.min(25-cell.w, cell.x + dx));
           cell.y = Math.max(1, Math.min(13-(cell.h || 1), cell.y + dy));
         }
-        $("#editorSelection").textContent = `${LAYOUT_LABELS[selected.dataset.layoutItem]} · ${cell.w} × ${cell.h || "авто"} · колонка ${cell.x}, ряд ${cell.y}`;
+        $("#editorSelection").textContent = layoutDescription(selected.dataset.layoutItem);
         renderWidgetLayout(); saveSettings(); return;
       }
     }
@@ -3019,6 +3090,7 @@ async function initializeApp() {
   renderFocusTasks();
   setupEvents();
   setupSettingsSync();
+  await globalThis.YunagiFeatures?.init();
   initializeSnowEffect();
   updateTheme();
   resetIdleTimer(true);

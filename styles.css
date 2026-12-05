@@ -1490,7 +1490,6 @@ body.layout-editing .bookmark-item { cursor: default; }
   .date-card, .clock-card { max-width: 92px; }
   .clock-card { gap: 8px; }
   .search-caption { font-size: 10px; letter-spacing: .02em; }
-  .layout-trigger { display: none; }
 }
 
 @media (max-height: 560px) {

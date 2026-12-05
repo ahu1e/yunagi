@@ -1,11 +1,15 @@
 {
   "manifest_version": 3,
   "name": "yunagi — тихая новая вкладка",
-  "version": "2.0.8",
+  "version": "2.1.0",
   "description": "yunagi — тихая, настраиваемая новая вкладка с обоями, погодой и закладками.",
   "permissions": [
     "storage",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "alarms"
+  ],
+  "optional_permissions": [
+    "notifications"
   ],
   "host_permissions": [
     "https://geocoding-api.open-meteo.com/*",
@@ -17,6 +21,9 @@
   },
   "chrome_url_overrides": {
     "newtab": "newtab.html"
+  },
+  "background": {
+    "service_worker": "background.js"
   },
   "minimum_chrome_version": "114",
   "icons": {

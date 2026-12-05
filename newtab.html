@@ -13,6 +13,7 @@
     <link rel="preconnect" href="https://api.met.no" crossorigin>
     <link rel="preconnect" href="https://geocoding-api.open-meteo.com" crossorigin>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="workspace.css">
   </head>
   <body class="page-enter">
     <div class="wallpaper" aria-hidden="true"></div>
@@ -112,6 +113,15 @@
           <span class="brand-name-latin" aria-hidden="true">yunagi</span>
         </span>
       </a>
+      <div class="workspace-tools glass glass-panel" data-layout-item="tools" role="group" aria-label="Профили и инструменты">
+        <div class="workspace-tool-controls">
+          <select id="profileSwitcher" aria-label="Активный профиль"></select>
+          <button id="manageProfiles" type="button" aria-label="Настроить профили" title="Профили">⚙</button>
+          <button id="openCommands" type="button" aria-label="Быстрые команды — Ctrl+K" title="Быстрые команды · Ctrl+K"><span aria-hidden="true">⌘ K</span></button>
+          <button id="openTracker" type="button" aria-label="Открыть таймер и трекер"><span aria-hidden="true">◷</span> <span id="trackerPill">Трекер</span></button>
+          <button id="openSounds" type="button" aria-label="Фоновые звуки" aria-pressed="false"><span aria-hidden="true">♫</span><span class="tool-label" id="soundPill">Звуки</span></button>
+        </div>
+      </div>
     </main>
 
     <div class="toast glass glass-panel" id="toast" role="status" aria-live="polite" inert></div>
@@ -125,6 +135,89 @@
       </div>
     </aside>
 
+    <dialog id="commandDialog" class="workspace-dialog command-dialog glass glass-panel" aria-labelledby="commandTitle">
+      <header class="workspace-header"><h1 id="commandTitle">Быстрые команды</h1><form method="dialog"><button class="workspace-close" aria-label="Закрыть быстрые команды">×</button></form></header>
+      <label class="workspace-label" for="commandSearch">Сайт, задача или действие</label>
+      <input id="commandSearch" type="search" placeholder="Начни вводить…" autocomplete="off" autofocus>
+      <ul id="commandResults" class="command-results"></ul>
+      <p class="workspace-help">↑ ↓ — выбрать · Enter — открыть · Esc — закрыть. «Задача написать письмо» добавит новый шаг.</p>
+    </dialog>
+
+    <dialog id="profileDialog" class="workspace-dialog glass glass-panel" aria-labelledby="profileTitle">
+      <header class="workspace-header"><div><p class="workspace-kicker">ТВОИ ПРОСТРАНСТВА</p><h1 id="profileTitle">Профили</h1></div><form method="dialog"><button class="workspace-close" aria-label="Закрыть профили">×</button></form></header>
+      <p class="workspace-help">У каждого профиля свои сайты, задачи, обои и раскладка. Переключение применяется ко всем новым вкладкам. Запущенный таймер продолжает исходную сессию.</p>
+      <div id="profileList" class="profile-list"></div>
+      <form id="createProfileForm" class="workspace-form-row"><label class="workspace-field" for="newProfileName">Новый профиль<input id="newProfileName" maxlength="32" placeholder="Например, мой проект" required></label><button class="drawer-button primary" type="submit">Создать копию</button></form>
+      <p class="workspace-help">Копия включает текущие настройки и данные. До 8 профилей.</p>
+    </dialog>
+
+    <dialog id="ambientDialog" class="workspace-dialog ambient-dialog glass glass-panel" aria-labelledby="ambientTitle">
+      <header class="workspace-header"><div><p class="workspace-kicker">МЕСТО ДЛЯ СОСРЕДОТОЧЕННОСТИ</p><h1 id="ambientTitle">Фоновые звуки</h1></div><form method="dialog"><button class="workspace-close" aria-label="Закрыть фоновые звуки">×</button></form></header>
+      <div id="ambientScenes" class="ambient-scenes"></div>
+      <label class="workspace-field" for="ambientVolume">Громкость <output id="ambientVolumeValue">35%</output><input id="ambientVolume" type="range" min="0" max="100" step="1" value="35"></label>
+      <label class="workspace-field" for="ambientSleep">Выключить через<select id="ambientSleep"><option value="0">Без таймера</option><option value="15">15 минут</option><option value="30">30 минут</option><option value="60">1 час</option><option value="120">2 часа</option></select></label>
+      <div class="workspace-actions"><button class="drawer-button primary" id="ambientPlay" type="button">Включить звук</button><span class="workspace-help" id="ambientStatus" role="status">Сейчас тихо</span></div>
+      <p class="workspace-help">Локальные синтезированные сцены. Звук включается вручную и играет в одной вкладке. После её закрытия останавливается.</p>
+    </dialog>
+
+    <dialog id="trackerDialog" class="workspace-dialog tracker-dialog glass glass-panel" aria-labelledby="trackerTitle">
+      <header class="workspace-header"><div><p class="workspace-kicker">ВРЕМЯ НА ВАЖНОЕ</p><h1 id="trackerTitle">Таймер и трекер</h1></div><form method="dialog"><button class="workspace-close" aria-label="Закрыть таймер и трекер">×</button></form></header>
+      <div id="trackerConnectionNotice" class="tracker-connection-notice" role="status" hidden>
+        <p>Сейчас таймер работает в открытой вкладке и сохраняет сессии. Для работы в фоне открой карточку yunagi, нажми «Обновить» и открой новую вкладку. Карточка также доступна в chrome://extensions.</p>
+        <div class="workspace-actions"><button id="trackerReloadExtension" class="drawer-button" type="button">Открыть карточку yunagi</button><button id="trackerReconnect" class="workspace-link" type="button">Проверить связь</button></div>
+      </div>
+      <nav class="workspace-segments" aria-label="Разделы трекера"><button type="button" data-tracker-view="timer" aria-pressed="true">Таймер</button><button type="button" data-tracker-view="history" aria-pressed="false">История</button><button type="button" data-tracker-view="stats" aria-pressed="false">Статистика</button></nav>
+      <section id="trackerTimerView">
+        <div class="workspace-segments tracker-modes" role="group" aria-label="Режим отсчёта"><button type="button" data-timer-mode="pomodoro" aria-pressed="true">Помодоро</button><button type="button" data-timer-mode="stopwatch" aria-pressed="false">Секундомер</button><button type="button" data-timer-mode="countdown" aria-pressed="false">Обратный отсчёт</button></div>
+        <p id="trackerPhase" class="tracker-phase">Работа · 25 минут</p>
+        <div id="trackerDisplay" class="tracker-display" role="timer" aria-live="off" aria-label="Время сессии">25:00</div>
+        <p id="trackerContext" class="workspace-help tracker-context">Личное</p>
+        <progress id="trackerProgress" max="1" value="0" aria-label="Прогресс сессии"></progress>
+        <div class="workspace-actions tracker-actions"><button class="drawer-button primary" id="trackerStart" type="button">Начать</button><button class="drawer-button" id="trackerPause" type="button" hidden>Пауза</button><button class="drawer-button" id="trackerFinish" type="button" hidden>Завершить и записать</button><button class="workspace-link" id="trackerDiscard" type="button" hidden>Сбросить</button></div>
+        <p id="trackerNotice" class="workspace-help" role="status">Таймер сохраняется при закрытии вкладки. Перерыв запускается вручную.</p>
+        <label class="tracker-notify" for="trackerNotify"><input id="trackerNotify" type="checkbox">Уведомлять о завершении</label>
+        <p id="trackerNotifyHelp" class="workspace-help">Разрешение запрашивается только при включении. Chrome может задержать фоновое уведомление; во время сна компьютера оно придёт после пробуждения.</p>
+        <div class="tracker-fields">
+          <label class="workspace-field" for="trackerLabel">Над чем работаешь?<input id="trackerLabel" maxlength="120" placeholder="Например, новая функция"></label>
+          <label class="workspace-field" for="trackerTask">Задача профиля<select id="trackerTask"><option value="">Без привязки к задаче</option></select></label>
+          <label class="workspace-field" for="trackerProject">Проект<input id="trackerProject" maxlength="60" list="trackerProjects" placeholder="Необязательно"><datalist id="trackerProjects"></datalist></label>
+          <label class="workspace-field" for="trackerPhaseChoice" id="trackerPhaseField">Этап помодоро<select id="trackerPhaseChoice"><option value="work">Работа</option><option value="shortBreak">Короткий перерыв</option><option value="longBreak">Длинный перерыв</option></select></label>
+          <label class="workspace-field" for="trackerMinutes" id="trackerMinutesField" hidden>Минуты<input id="trackerMinutes" type="number" min="1" max="1440" step="1" value="25"></label>
+        </div>
+        <details class="tracker-preferences"><summary>Длительности и дневная цель</summary><form id="trackerPrefsForm" class="tracker-fields">
+          <label class="workspace-field" for="prefWork">Работа, мин<input id="prefWork" type="number" min="1" max="180" required></label>
+          <label class="workspace-field" for="prefShort">Короткий перерыв, мин<input id="prefShort" type="number" min="1" max="60" required></label>
+          <label class="workspace-field" for="prefLong">Длинный перерыв, мин<input id="prefLong" type="number" min="1" max="120" required></label>
+          <label class="workspace-field" for="prefRounds">Сессий до длинного перерыва<input id="prefRounds" type="number" min="2" max="12" required></label>
+          <label class="workspace-field" for="prefGoal">Дневная цель, мин<input id="prefGoal" type="number" min="15" max="720" required></label>
+          <button class="drawer-button" type="submit">Сохранить длительности</button>
+        </form></details>
+      </section>
+      <section id="trackerHistoryView" hidden>
+        <div class="tracker-filter-row"><label class="workspace-field" for="historySearch">Поиск сессий<input id="historySearch" type="search" placeholder="Задача или проект"></label><label class="workspace-field" for="historyDate">Дата<input id="historyDate" type="date"></label><label class="workspace-field" for="historyScope">Профиль<select id="historyScope"><option value="current">Текущий</option><option value="all">Все профили</option></select></label></div>
+        <div class="workspace-actions"><button class="drawer-button" id="addManualSession" type="button">Добавить вручную</button><button class="drawer-button" id="exportTrackerCsv" type="button">Экспорт CSV</button></div>
+        <form id="sessionEditor" class="session-editor" hidden>
+          <h2 id="sessionEditorTitle">Изменить сессию</h2><input id="sessionEditId" type="hidden">
+          <div class="tracker-fields"><label class="workspace-field" for="sessionLabel">Название<input id="sessionLabel" maxlength="120" required></label><label class="workspace-field" for="sessionProject">Проект<input id="sessionProject" maxlength="60"></label><label class="workspace-field" for="sessionMinutes">Длительность, мин<input id="sessionMinutes" type="number" min="0.000016" max="1440" step="any" required></label><label class="workspace-field" for="sessionStart" id="sessionStartField">Начало<input id="sessionStart" type="datetime-local"></label></div>
+          <label class="workspace-field" for="sessionNote">Заметка<textarea id="sessionNote" maxlength="500" rows="2"></textarea></label>
+          <div class="workspace-actions"><button class="drawer-button primary" type="submit">Сохранить сессию</button><button class="workspace-link" id="cancelSessionEdit" type="button">Отмена</button></div>
+        </form>
+        <ol id="trackerHistory" class="tracker-history"></ol>
+        <div class="workspace-actions history-pagination"><button class="workspace-link" id="historyPrev" type="button">← Назад</button><span class="workspace-help" id="historyCount"></span><button class="workspace-link" id="historyNext" type="button">Далее →</button></div>
+      </section>
+      <section id="trackerStatsView" hidden>
+        <label class="workspace-field" for="statsScope">Показывать<select id="statsScope"><option value="current">Текущий профиль</option><option value="all">Все профили</option></select></label>
+        <dl class="tracker-metrics"><div><dt>Сегодня</dt><dd id="statsToday">0 мин</dd></div><div><dt>За 7 дней</dt><dd id="statsWeek">0 мин</dd></div><div><dt>За всё время</dt><dd id="statsTotal">0 мин</dd></div></dl>
+        <label class="workspace-label" for="dailyGoalProgress" id="dailyGoalLabel">Дневная цель</label><progress id="dailyGoalProgress" value="0" max="120"></progress>
+        <figure class="tracker-chart"><svg id="trackerWeekChart" viewBox="0 0 560 190" role="img" aria-labelledby="weekChartTitle"><title id="weekChartTitle">Время работы за последние семь дней, в минутах</title></svg><figcaption class="workspace-help">Рабочее время в минутах, без перерывов. Паузы не учитываются, сессии через полночь разделены по дням.</figcaption></figure>
+        <h2>Проекты за 7 дней</h2><ul id="trackerProjectStats" class="project-stats"></ul><p class="workspace-help" id="statsPomodoros"></p>
+      </section>
+    </dialog>
+
+    <script src="tracker-core.js"></script>
+    <script src="profiles.js"></script>
+    <script src="ambient-audio.js"></script>
+    <script src="workspace-ui.js"></script>
     <script src="snow-drifts.js"></script>
     <script src="liquid-glass.js"></script>
     <script src="newtab.js"></script>
