@@ -2,7 +2,16 @@
 // только после готовности фона, поэтому если проверка почему-то не случится,
 // таймер всё равно раскроет страницу. Первый оператор файла: ошибки ниже
 // не должны оставлять пустой экран.
-setTimeout(() => document.body.classList.add("assets-ready"), 2000);
+const revealFallback = setTimeout(revealPage, 2000);
+
+function revealPage() {
+  if (document.body.classList.contains("assets-ready")) return;
+  clearTimeout(revealFallback);
+  document.body.classList.add("assets-ready");
+  // Отсчитываем время от показа, чтобы не обрезать анимацию на медленных обоях.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) document.body.classList.remove("page-enter");
+  else setTimeout(() => document.body.classList.remove("page-enter"), 600);
+}
 
 const DEFAULTS = {
   profiles: [{ id: "personal", name: "Личное" }, { id: "work", name: "Работа" }, { id: "study", name: "Учёба" }, { id: "rest", name: "Отдых" }],
@@ -534,28 +543,24 @@ function applyIconStyle() {
 // картинка не догружается уже поверх «появившейся» страницы и не выскакивает
 // куском. Страховочный таймер в начале файла гарантирует, что волна стартует
 // даже если эта функция почему-то не выполнится.
-function revealWhenWallpaperReady() {
+async function revealWhenWallpaperReady() {
   if (document.body.classList.contains("assets-ready")) return;
-  if (reducedMotion.matches) { document.body.classList.add("assets-ready"); return; }
-  let waiting = 0;
-  const ready = () => {
-    waiting = Math.max(0, waiting - 1);
-    if (!waiting) document.body.classList.add("assets-ready");
-  };
-  const track = (promise) => { waiting += 1; promise.then(ready, ready); };
-
-  const wallpaper = $(".wallpaper");
-  const background = wallpaper ? getComputedStyle(wallpaper).backgroundImage : "";
-  const match = background.match(/url\((['"]?)(.*?)\1\)/);
-  if (match && match[2]) {
+  if (reducedMotion.matches) return revealPage();
+  // The preload and CSS use the same local resource. Avoid a synchronous
+  // computed-style read while the widgets are still being populated.
+  const pending = [];
+  if (settings.customWallpaper && wallpaperLoadingPromise) {
+    pending.push(wallpaperLoadingPromise);
+  } else {
     const image = new Image();
-    track(new Promise((resolve) => { image.addEventListener("load", resolve); image.addEventListener("error", resolve); image.src = match[2]; }));
-    if (image.complete) ready();
+    image.src = "Image.webp";
+    if (!image.complete) pending.push(new Promise(resolve => {
+      image.onload = image.onerror = resolve;
+    }));
   }
-  // Свои обои подставляются отдельным blob-объектом — дожидаемся и их.
-  if (settings.customWallpaper && wallpaperLoadingPromise) track(wallpaperLoadingPromise);
-  if (settings.foregroundEnabled && foregroundLoadingPromise) track(foregroundLoadingPromise);
-  if (!waiting) document.body.classList.add("assets-ready");
+  if (settings.foregroundEnabled && foregroundLoadingPromise) pending.push(foregroundLoadingPromise);
+  if (pending.length) await Promise.allSettled(pending);
+  revealPage();
 }
 
 const WIDGET_LAYOUT_DEFAULTS = {
@@ -3317,9 +3322,6 @@ function setupEvents() {
 }
 
 async function initializeApp() {
-  // Класс снимаем только когда вся волна появления отыграна:
-  // последний блок стартует с задержкой .42s и живёт .95s — 1600ms с запасом.
-  setTimeout(() => document.body.classList.remove("page-enter"), 1600);
   checkForUpdates(); // статус версии для метки GitHub — не ждём, пусть летит фоном
   await loadSettings();
   renderAppearance();
@@ -3339,7 +3341,6 @@ async function initializeApp() {
   globalThis.YunagiSearch?.init();
   globalThis.Yunagi2048?.init();
   initializeSnowEffect();
-  updateTheme();
   resetIdleTimer(true);
   scheduleClockTick();
   setInterval(() => {
@@ -3356,7 +3357,7 @@ async function init() {
 
 function reportInitializationError(error) {
   console.error("yunagi: initialization failed", error);
-  document.body.classList.add("assets-ready");
+  revealPage();
   showToast("Не удалось загрузить часть интерфейса. Попробуй открыть новую вкладку.");
 }
 

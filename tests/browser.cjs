@@ -32,7 +32,12 @@ const server = http.createServer((req, res) => {
     await page.goto(base+'/newtab.html');
     await page.locator('#weatherTemp').filter({hasText:'10°'}).waitFor();
     await page.waitForFunction(()=>document.body.classList.contains('assets-ready'));
+    await page.waitForFunction(() => document.querySelector('#searchForm').style.getPropertyValue('--glass-refraction'));
+    assert.equal(await page.locator('[data-glass-lens][aria-hidden="true"]').evaluateAll(
+      panels => panels.every(panel => !panel.style.getPropertyValue('--glass-refraction'))
+    ), true, 'unopened panels skip glass rasterization');
     await page.locator('#openGeneralSettings').click();
+    await page.waitForFunction(() => document.querySelector('#settingsDrawer').style.getPropertyValue('--glass-refraction'));
     await page.locator('#drawerNav button').filter({hasText:'Избранное'}).click();
     await page.locator('.bookmark-edit-row input[type="text"]').first().fill('Video');
     await page.locator('.bookmark-edit-row input[type="url"]').first().focus();

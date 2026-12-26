@@ -108,25 +108,34 @@
   }
   function dayStart(value) { const d = new Date(value); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function statistics(state, now = Date.now(), profileId = "") {
-    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(dayStart(now)); d.setDate(d.getDate() - 6 + i); return { start: +d, ms: 0 }; });
+    // Compute local midnights once, including tomorrow (days can span 23 or 25 hours).
+    const today = dayStart(now);
+    const boundaries = Array.from({ length: 8 }, (_, i) => {
+      const d = new Date(today);
+      return d.setDate(d.getDate() - 6 + i);
+    });
+    const days = boundaries.slice(0, 7).map(start => ({ start, ms: 0 }));
     const projects = new Map();
     let totalMs = 0, todayMs = 0, completed = 0;
-    const entries = [...state.sessions];
+    let entries = state.sessions;
     if (state.timer) {
       const timer = structuredClone(state.timer); closeSegment(timer, now);
-      entries.push({ ...timer, durationMs: elapsed(timer, now), endedAt: now, completed: false });
+      entries = [...entries, { ...timer, durationMs: elapsed(timer, now), endedAt: now, completed: false }];
     }
     for (const entry of entries) {
       if (entry.phase !== "work" || (profileId && entry.profileId !== profileId)) continue;
       totalMs += entry.durationMs;
       if (entry.completed && entry.mode === "pomodoro") completed++;
       const parts = entry.segments?.length ? entry.segments : [{ start: entry.endedAt - entry.durationMs, end: entry.endedAt }];
-      for (const part of parts) for (let i = 0; i < days.length; i++) {
-        const end = new Date(days[i].start); end.setDate(end.getDate() + 1);
-        const ms = Math.max(0, Math.min(part.end, +end) - Math.max(part.start, days[i].start));
-        days[i].ms += ms;
-        if (i === 6) todayMs += ms;
-        if (ms) { const project = entry.project || "Без проекта"; projects.set(project, (projects.get(project) || 0) + ms); }
+      for (const part of parts) {
+        if (part.end <= boundaries[0] || part.start >= boundaries[7]) continue;
+        for (let i = 0; i < days.length && part.end > boundaries[i]; i++) {
+          if (part.start >= boundaries[i + 1]) continue;
+          const ms = Math.max(0, Math.min(part.end, boundaries[i + 1]) - Math.max(part.start, boundaries[i]));
+          days[i].ms += ms;
+          if (i === 6) todayMs += ms;
+          if (ms) { const project = entry.project || "Без проекта"; projects.set(project, (projects.get(project) || 0) + ms); }
+        }
       }
     }
     return { days, todayMs, weekMs: days.reduce((sum, day) => sum + day.ms, 0), totalMs, completed, projects: [...projects].sort((a, b) => b[1] - a[1]) };

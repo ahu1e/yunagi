@@ -102,7 +102,11 @@
     }
   });
 
+  // Offscreen panels still have layout boxes. Wait for their first opening
+  // before rasterizing a map, then keep it through the closing transition.
+  const firstOpen = new MutationObserver(syncSurfaces);
   function syncSurfaces() {
+    firstOpen.disconnect();
     const enabled = new Set(reduceTransparency.matches ? [] : document.querySelectorAll(surfaceSelector));
     for (const [surface, lens] of surfaces) {
       if (enabled.has(surface)) continue;
@@ -113,13 +117,23 @@
     }
     for (const surface of enabled) {
       if (surfaces.has(surface)) continue;
+      if (surface.getAttribute("aria-hidden") === "true") {
+        firstOpen.observe(surface, { attributes: true, attributeFilter: ["aria-hidden"] });
+        continue;
+      }
       surfaces.set(surface, null);
       resizeObserver.observe(surface, { box: "border-box" });
     }
   }
 
-  const changes = new MutationObserver(syncSurfaces);
-  changes.observe(document.getElementById("drawerContent"), { childList: true, subtree: true });
-  reduceTransparency.addEventListener("change", syncSurfaces);
-  syncSurfaces();
+  // Wait for the saved widget sizes instead of drawing the default boxes first.
+  const startup = new MutationObserver(() => {
+    if (!document.body.classList.contains("assets-ready")) return;
+    startup.disconnect();
+    const changes = new MutationObserver(syncSurfaces);
+    changes.observe(document.getElementById("drawerContent"), { childList: true, subtree: true });
+    reduceTransparency.addEventListener("change", syncSurfaces);
+    syncSurfaces();
+  });
+  startup.observe(document.body, { attributes: true, attributeFilter: ["class"] });
 })();

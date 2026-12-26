@@ -216,27 +216,27 @@ button { color: inherit; -webkit-tap-highlight-color: transparent; }
    translate/scale — независимые свойства трансформации: они складываются
    с transform: scale(var(--layout-scale)), поэтому не сбивают масштаб виджета. */
 @keyframes rise {
-  from { translate: 0 18px; scale: .97; }
+  from { translate: 0 8px; scale: .985; }
   to   { translate: 0 0;    scale: 1; }
 }
 @keyframes soft-in { from { opacity: 0; } to { opacity: 1; } }
 
 body.page-enter .wallpaper,
-body.page-enter .wallpaper-shade         { animation: soft-in 1s var(--ease-appear) both; }
-body.page-enter .wallpaper-video.is-active { animation: soft-in 1s var(--ease-appear) both; }
-body.page-enter .wallpaper-foreground { animation: soft-in 1s var(--ease-appear) both; }
+body.page-enter .wallpaper-shade         { animation: soft-in .38s var(--ease-appear) both; }
+body.page-enter .wallpaper-video.is-active { animation: soft-in .38s var(--ease-appear) both; }
+body.page-enter .wallpaper-foreground { animation: soft-in .38s var(--ease-appear) both; }
 
-body.page-enter [data-layout-item="weather"]  { animation: rise .95s var(--ease) 0s both; }
-body.page-enter [data-layout-item="date"]     { animation: rise .95s var(--ease) .07s both; }
-body.page-enter [data-layout-item="bookmarks"]{ animation: rise .95s var(--ease) .14s both; }
-body.page-enter [data-layout-item="clock"]    { animation: rise .95s var(--ease) .21s both; }
-body.page-enter .search-area                  { animation: rise 1s var(--ease) .28s both; }
-body.page-enter .brand-mark                   { animation: rise .95s var(--ease) .35s both; }
-body.page-enter .tab-controls                 { animation: rise .95s var(--ease) .42s both; }
+body.page-enter [data-layout-item="weather"]  { animation: rise .32s var(--ease) 18ms both; }
+body.page-enter [data-layout-item="date"]     { animation: rise .32s var(--ease) 36ms both; }
+body.page-enter [data-layout-item="bookmarks"]{ animation: rise .32s var(--ease) 54ms both; }
+body.page-enter [data-layout-item="clock"]    { animation: rise .32s var(--ease) 72ms both; }
+body.page-enter .search-area                  { animation: rise .32s var(--ease) 90ms both; }
+body.page-enter .brand-mark                   { animation: rise .32s var(--ease) 108ms both; }
+body.page-enter .tab-controls                 { animation: rise .32s var(--ease) 126ms both; }
 
 /* Фон ждёт своей очереди: волна стоит на паузе в нулевой точке (fill: both
    держит состояние from), пока страница не убедится, что обои декодированы.
-   Иначе 3.8 МБ картинки догрузятся уже поверх «появившейся» вкладки и
+   Иначе обои догрузятся уже поверх «появившейся» вкладки и
    выскочат куском. Класс assets-ready ставит newtab.js (см. revealWhenWallpaperReady)
    и страховочный таймер — белого экрана не будет даже при сбое скрипта. */
 body.page-enter:not(.assets-ready) .wallpaper,

@@ -61,6 +61,14 @@ assert.equal(stats.todayMs, 30 * M);
 assert.equal(stats.days[5].ms, 30 * M);
 assert.equal(stats.weekMs, 60 * M);
 assert.equal(stats.totalMs, 60 * M);
+const weekStart = stats.days[0].start;
+const edge = T.statistics({ sessions: [
+  { phase: 'work', project: 'Old', durationMs: M, endedAt: weekStart },
+  { phase: 'work', project: 'Split', durationMs: 2 * M, endedAt: weekStart + M }
+] }, midnight);
+assert.equal(edge.totalMs, 3 * M);
+assert.equal(edge.weekMs, M);
+assert.deepEqual(edge.projects, [['Split', M]]);
 assert.equal(T.statistics(journal, midnight + 60 * M, 'rest').totalMs, 0);
 const csv = T.csv(journal.sessions);
 assert.ok(csv.startsWith('\uFEFF'));

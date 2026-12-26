@@ -77,6 +77,12 @@ const { createBrowserFixture, root } = require('./browser-fixture.cjs');
     await page.click('[data-tracker-view="stats"]');
     assert.equal(await page.textContent('#statsToday'), '30 мин');
     assert.equal(await page.locator('#trackerWeekChart rect').count(), 7);
+    assert.equal(await page.evaluate(async () => {
+      const selectors = ['#trackerWeekChart rect', '#trackerPill', 'title', '#trackerDisplay'];
+      const nodes = selectors.map(selector => document.querySelector(selector).firstChild);
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      return nodes.every(node => node.isConnected);
+    }), true, 'idle tracker keeps chart, title and clock nodes intact');
     assert.ok((await page.textContent('#trackerProjectStats')).includes('Yunagi'));
     await page.screenshot({ path: path.join(artifacts, 'workspace-statistics.png') });
     await page.click('[data-tracker-view="timer"]'); await page.locator('.tracker-preferences summary').click();

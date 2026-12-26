@@ -203,7 +203,7 @@
   }
   function openCommands() { q("#commandSearch").value = ""; renderPalette(); show("commandDialog"); q("#commandSearch").focus(); }
   async function openTracker() {
-    try { if (!state) await request(); renderTracker(); show("trackerDialog"); }
+    try { if (!state) await request(); show("trackerDialog"); renderTracker(); }
     catch (error) { showToast(error.message || "Не удалось загрузить трекер. Попробуй ещё раз."); }
   }
   async function startSearchTimer(minutes) {
@@ -266,7 +266,7 @@
     if (!q("#trackerPrefsForm").contains(document.activeElement)) for (const [selector, key] of preferences) q(selector).value = state.prefs[key];
     q("#trackerNotify").checked = state.prefs.notify && notificationPermission;
     if (view === "history") renderHistory();
-    if (view === "stats") renderStatistics();
+    if (view === "stats" && q("#trackerDialog").open) renderStatistics();
     if (state.lastCompletion && !state.timer) q("#trackerNotice").textContent = `${state.lastCompletion.completed ? "Время завершилось" : "Сессия записана"}: ${state.lastCompletion.label}. ${state.nextPhase !== "work" ? "Можно начать перерыв." : "Можно начать новую сессию."}`;
     else q("#trackerNotice").textContent = "Сессия сохраняется при закрытии вкладки. Паузы не входят в рабочее время.";
   }
@@ -301,17 +301,22 @@
     const start = new Date(Date.now() - 25 * 60000); q("#sessionStart").value = localDate(+start) + `T${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
     q("#sessionEditor").scrollIntoView({ block: "nearest" }); q("#sessionLabel").focus();
   }
+  let statsDate, chartWidth;
   function renderStatistics() {
-    const stats = YunagiTracker.statistics(state, Date.now(), q("#statsScope").value === "all" ? "" : settings.activeProfileId);
+    const now = Date.now();
+    const svg = q("#trackerWeekChart");
+    chartWidth = svg.clientWidth;
+    statsDate = localDate(now);
+    const stats = YunagiTracker.statistics(state, now, q("#statsScope").value === "all" ? "" : settings.activeProfileId);
     q("#statsToday").textContent = duration(stats.todayMs); q("#statsWeek").textContent = duration(stats.weekMs); q("#statsTotal").textContent = duration(stats.totalMs);
     q("#dailyGoalProgress").max = state.prefs.dailyGoal; q("#dailyGoalProgress").value = stats.todayMs / 60000;
     q("#dailyGoalLabel").textContent = `Дневная цель: ${duration(stats.todayMs)} из ${duration(state.prefs.dailyGoal * 60000)}`;
     q("#statsPomodoros").textContent = `Завершено помодоро за всё время: ${stats.completed}. Перерывы не входят в статистику работы.`;
-    const svg = q("#trackerWeekChart"); svg.replaceChildren();
+    svg.replaceChildren();
     const make = (tag, attributes, text) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attributes)) n.setAttribute(k, v); if (text !== undefined) n.textContent = text; svg.append(n); return n; };
     make("title", { id: "weekChartTitle" }, "Рабочее время за последние семь дней, в минутах");
     const max = Math.max(30, Math.ceil(Math.max(...stats.days.map(d => d.ms / 60000)) / 30) * 30);
-    const font = Math.max(11, Math.round(11 * 560 / Math.max(280, svg.clientWidth)));
+    const font = Math.max(11, Math.round(11 * 560 / Math.max(280, chartWidth)));
     const left = Math.max(40, Math.ceil(String(max).length * font * .65 + 12)), step = (550 - left) / 7;
     for (const value of [0, max / 2, max]) {
       const y = 151 - value / max * 125;
@@ -333,7 +338,11 @@
   }
   function settingsChanged(keys) {
     if (!ready) return;
-    if (keys.some(k => ["profiles", "activeProfileId"].includes(k))) { renderProfileSwitcher(); if (q("#profileDialog").open) renderProfiles(); }
+    if (keys.some(k => ["profiles", "activeProfileId"].includes(k))) {
+      renderProfileSwitcher();
+      if (q("#profileDialog").open) renderProfiles();
+      if (state) renderTracker();
+    }
     if (keys.includes("focusTasks")) renderTaskOptions();
     if (keys.includes("ambientVolume")) ambient.setVolume(settings.ambientVolume);
     if (keys.includes("ambientSound") && ambient.playing && ambient.scene !== settings.ambientSound) ambient.stop();
@@ -442,9 +451,13 @@
     }
     setInterval(() => {
       if (document.hidden) return;
-      updateClockDisplay();
-      if (view === "stats" && q("#trackerDialog").open) renderStatistics();
-      if (state?.timer?.status === "running" && state.timer.deadline && Date.now() >= state.timer.deadline && !busy) request().catch(error => showToast(error.message));
+      const running = state?.timer?.status === "running";
+      if (running) updateClockDisplay();
+      if (view === "stats" && q("#trackerDialog").open &&
+          (running || statsDate !== localDate(Date.now()) || chartWidth !== q("#trackerWeekChart").clientWidth)) {
+        renderStatistics();
+      }
+      if (running && state.timer.deadline && Date.now() >= state.timer.deadline && !busy) request().catch(error => showToast(error.message));
     }, 1000);
   }
   globalThis.YunagiFeatures = { init, handleKey, settingsChanged, profileChanged, request, openTracker, openCommands, openSounds, paletteCommands, startSearchTimer, get ambient() { return ambient; }, get state() { return state; } };
