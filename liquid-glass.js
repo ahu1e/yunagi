@@ -131,7 +131,7 @@
   const firstOpen = new MutationObserver(syncSurfaces);
   function syncSurfaces() {
     firstOpen.disconnect();
-    const enabled = new Set(reduceTransparency.matches ? [] : document.querySelectorAll(surfaceSelector));
+    const enabled = new Set(reduceTransparency.matches || document.documentElement?.dataset.lite === "true" ? [] : document.querySelectorAll(surfaceSelector));
     for (const [surface, lens] of surfaces) {
       if (enabled.has(surface)) continue;
       resizeObserver.unobserve(surface);
@@ -156,6 +156,7 @@
     startup.disconnect();
     const changes = new MutationObserver(syncSurfaces);
     changes.observe(document.getElementById("drawerContent"), { childList: true, subtree: true });
+    if (document.documentElement) changes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lite"] });
     reduceTransparency.addEventListener("change", syncSurfaces);
     syncSurfaces();
   });
