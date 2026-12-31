@@ -33,10 +33,23 @@
     const halfWidth = width / 2;
     const halfHeight = height / 2;
 
-    for (let row = 0; row < image.height; row++) {
+    // Fill the neutral center in one pass. Only the rim and rounded corners
+    // need distance calculations. Flat edges inside the bevel can tie on
+    // diagonals, so preserve the original sampling order for small radii.
+    const mirror = radius >= bevel;
+    const pixels = new Uint32Array(image.data.buffer);
+    const neutral = new Uint32Array(new Uint8Array([128, 128, 0, 255]).buffer)[0];
+    pixels.fill(neutral);
+    const columns = mirror ? Math.ceil(image.width / 2) : image.width;
+    const side = Math.ceil(Math.max(radius, bevel) * image.width / width);
+    const rows = mirror ? Math.ceil(image.height / 2) : image.height;
+    for (let row = 0; row < rows; row++) {
       const y = (row + .5) * height / image.height - halfHeight;
       const dy = Math.abs(y) - (halfHeight - radius);
-      for (let column = 0; column < image.width; column++) {
+      const middle = halfHeight - Math.abs(y) >= bevel;
+      const limit = mirror && middle ? Math.min(columns, side) : columns;
+      for (let column = 0; column < limit; column++) {
+        if (!mirror && middle && column === side && side * 2 < columns) column = columns - side;
         const x = (column + .5) * width / image.width - halfWidth;
         const dx = Math.abs(x) - (halfWidth - radius);
         const cornerX = Math.max(dx, 0);
@@ -47,12 +60,21 @@
         const strength = 255 * .46 * blend * blend;
         const normalX = cornerDistance ? cornerX / cornerDistance : Number(dx > dy);
         const normalY = cornerDistance ? cornerY / cornerDistance : Number(dy >= dx);
-        const index = (row * image.width + column) * 4;
-
-        // Red and green encode inward sampling along the rounded edge normal.
-        image.data[index] = 127.5 - Math.sign(x) * normalX * strength;
-        image.data[index + 1] = 127.5 - Math.sign(y) * normalY * strength;
-        image.data[index + 3] = 255;
+        const left = row * image.width + column;
+        if (!mirror) {
+          image.data[left * 4] = 127.5 - Math.sign(x) * normalX * strength;
+          image.data[left * 4 + 1] = 127.5 - Math.sign(y) * normalY * strength;
+          continue;
+        }
+        const right = (row + 1) * image.width - column - 1;
+        const bottom = (image.height - 1 - 2 * row) * image.width;
+        const red = x === 0 ? 0 : normalX * strength;
+        const green = y === 0 ? 0 : normalY * strength;
+        const data = image.data;
+        data[left * 4] = data[(bottom + left) * 4] = 127.5 + red;
+        data[right * 4] = data[(bottom + right) * 4] = 127.5 - red;
+        data[left * 4 + 1] = data[right * 4 + 1] = 127.5 + green;
+        data[(bottom + left) * 4 + 1] = data[(bottom + right) * 4 + 1] = 127.5 - green;
       }
     }
     context.putImageData(image, 0, 0);
@@ -84,6 +106,7 @@
   }
 
   const resizeObserver = new ResizeObserver(entries => {
+    const maps = new Map();
     for (const { target, borderBoxSize } of entries) {
       if (!surfaces.has(target)) continue;
       const { inlineSize, blockSize } = borderBoxSize[0];
@@ -95,7 +118,8 @@
       const surface = surfaces.get(target) ?? makeFilter();
       if (surface.geometry === geometry) continue;
 
-      surface.map.setAttribute("href", displacementImage(width, height, radius));
+      if (!maps.has(geometry)) maps.set(geometry, displacementImage(width, height, radius));
+      surface.map.setAttribute("href", maps.get(geometry));
       surface.geometry = geometry;
       surfaces.set(target, surface);
       target.style.setProperty("--glass-refraction", `url(#${surface.filter.id})`);
@@ -107,7 +131,7 @@
   const firstOpen = new MutationObserver(syncSurfaces);
   function syncSurfaces() {
     firstOpen.disconnect();
-    const enabled = new Set(reduceTransparency.matches ? [] : document.querySelectorAll(surfaceSelector));
+    const enabled = new Set(reduceTransparency.matches || document.documentElement?.dataset.lite === "true" ? [] : document.querySelectorAll(surfaceSelector));
     for (const [surface, lens] of surfaces) {
       if (enabled.has(surface)) continue;
       resizeObserver.unobserve(surface);
@@ -132,6 +156,7 @@
     startup.disconnect();
     const changes = new MutationObserver(syncSurfaces);
     changes.observe(document.getElementById("drawerContent"), { childList: true, subtree: true });
+    if (document.documentElement) changes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lite"] });
     reduceTransparency.addEventListener("change", syncSurfaces);
     syncSurfaces();
   });

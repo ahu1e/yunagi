@@ -1698,3 +1698,157 @@ body.focus-mode [data-layout-item] { opacity: 0; pointer-events: none; }
 @media (max-width: 480px) { .focus-panel { padding: 20px; } .focus-panel h1 { font-size: 23px; } }
 
 .snow-drift-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+
+/* Atmosphere · miniature landscapes in the profile gallery */
+.scene-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+@media (max-width: 520px) { .scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.scene-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 14px;
+  border: 1px solid rgba(255,255,255,.12);
+  background: rgba(0,0,0,.19);
+  color: var(--text);
+  cursor: pointer;
+  transition: background .2s, border-color .2s;
+}
+.scene-choice:hover { background: rgba(255,255,255,.09); }
+.scene-choice[aria-pressed=true] {
+  border-color: var(--swatch);
+  background: color-mix(in srgb, var(--swatch) 14%, transparent);
+}
+.scene-art {
+  grid-column: 1 / -1;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  height: 66px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 76% 34%, var(--swatch) 0 6%, transparent 6.8%),
+              linear-gradient(165deg, var(--ink) 12%, var(--swatch) 105%);
+}
+.scene-art::before, .scene-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ink);
+  clip-path: polygon(0 60%, 20% 39%, 53% 71%, 78% 53%, 100% 70%, 100% 100%, 0 100%);
+  opacity: .63;
+}
+.scene-art::after {
+  clip-path: polygon(0 70%, 34% 81%, 62% 74%, 100% 46%, 100% 100%, 0 100%);
+  opacity: .95;
+}
+[data-scene-choice=classic] .scene-art { background: center / cover url("Image.webp"); }
+[data-scene-choice=classic] .scene-art::before, [data-scene-choice=classic] .scene-art::after { display:none; }
+.scene-hour { font-size: 21px; font-weight: 500; letter-spacing: -.05em; text-shadow: 0 2px 6px #0009; }
+.scene-name { padding: 8px 3px 5px; font-size: 12px; text-align: left; }
+.scene-mark { color: var(--swatch); font-size: 12px; padding: 3px 5px 0; }
+.scene-choice[aria-pressed=true] .scene-mark { font-size: 0; }
+.scene-choice[aria-pressed=true] .scene-mark::before { content: "✓"; font-size: 13px; }
+
+/* The same grade is applied to transparent foreground cutouts and the still. */
+:root[data-scene]:not([data-scene=classic]) :is(.wallpaper-shade,.wallpaper-foreground-shade) {
+  background-image: linear-gradient(146deg, color-mix(in srgb, var(--accent) 12%, transparent),
+    color-mix(in srgb, var(--scene-ink) 14%, transparent) 45%, color-mix(in srgb, var(--scene-ink) 51%, transparent)),
+    var(--wallpaper-shade-gradient);
+}
+:root[data-scene=kuro] :is(.wallpaper,.wallpaper-video,.wallpaper-foreground) {
+  filter: grayscale(1) brightness(calc(var(--wallpaper-brightness,.76) * var(--wallpaper-daylight,1))) contrast(1.13);
+}
+:root[data-scene]:not([data-scene=classic]) .canvas :is(.weather-icon,.date-weekday,.brand-mark,.search-symbol) { color: var(--accent); }
+:root[data-clock-face=tall] :is(.digital-time,.idle-time), [data-face=tall] .scene-hour {
+  font-weight: 750;
+  letter-spacing: -.065em;
+  scale: .94 1.24;
+}
+:root[data-clock-face=serif] :is(.digital-time,.idle-time), [data-face=serif] .scene-hour {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  letter-spacing: -.035em;
+}
+:root[data-clock-face=light] :is(.digital-time,.idle-time), [data-face=light] .scene-hour {
+  font-weight: 200;
+  letter-spacing: -.025em;
+}
+:root[data-cinema=true] .idle-weather { display: none; }
+:root[data-cinema=true] .idle-time { font-size: clamp(52px, 16vw, 22vh); color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-cinema=true] body.idle-mode .idle-time { animation: cinema-in 1.4s var(--ease-out) both; }
+}
+@keyframes cinema-in { from { opacity: 0; transform: scale(.93); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  :root[data-scene]:not([data-scene=classic]) .canvas :is(.widget,.search-box,.workspace-tools,.tab-controls) {
+    --glass-rim-width: 1px;
+    --glass-rim: linear-gradient(132deg, var(--accent), transparent 39%, #ffffff12 60%, var(--accent));
+    background-image: linear-gradient(143deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 50%),
+      linear-gradient(color-mix(in srgb, var(--scene-ink) calc(100% * var(--scene-opacity)), transparent), color-mix(in srgb, var(--scene-ink) 35%, transparent)),
+      var(--glass-image);
+    border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+    box-shadow: inset 0 1px 0 #ffffff20, 0 14px 36px -17px #0305109c;
+  }
+  :root[data-scene]:not([data-scene=classic])[data-lite=false] .canvas .glass:hover::before {
+    background: radial-gradient(105px circle at var(--glint, -150px -150px), white, transparent), var(--glass-rim);
+    opacity: 1;
+  }
+  :root[data-lite=true] .canvas .glass {
+    backdrop-filter: none;
+    background-color: rgb(25 28 35 / .86);
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root[data-scene]:not([data-scene=classic])[data-lite=false] body:not(.layout-editing) :is(.workspace-tool-controls,.tab-controls) > button {
+    transition: scale .26s cubic-bezier(.22,1.55,.46,1), translate .26s var(--ease-out), background-color .18s, color .18s;
+  }
+  :root[data-scene]:not([data-scene=classic])[data-lite=false] body:not(.layout-editing) :is(.workspace-tool-controls,.tab-controls) > button:hover {
+    scale: 1.09;
+    translate: 0 -3px;
+    color: var(--accent);
+    background-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  }
+  :root[data-scene]:not([data-scene=classic])[data-lite=false] body:not(.layout-editing) :is(.workspace-tool-controls,.tab-controls) > button:active { scale: .96; }
+}
+#atmosphere { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+#atmosphere i {
+  position: absolute;
+  top: -5vh;
+  width: calc(10px * var(--size));
+  height: calc(6px * var(--size));
+  border-radius: 85% 15% 80% 20%;
+  background: linear-gradient(130deg,#fff1f4,#f09bb9);
+  animation: drift-down linear infinite;
+}
+#atmosphere[data-effect=leaves] i { background: linear-gradient(145deg,#ffd895,#ad472a); width: 13px; }
+#atmosphere[data-effect=snow] i { width: 4px; height: 4px; border-radius: 50%; background: #f0f8ff; }
+#atmosphere[data-effect=rain] i {
+  width: 1px;
+  height: 34px;
+  background: linear-gradient(transparent,#cbe5ff99);
+  animation-name: rain-down;
+}
+#atmosphere[data-effect=fog] i {
+  top: 45%;
+  width: 80vw;
+  height: 65vh;
+  background: radial-gradient(ellipse,#d1dbeb47,transparent 70%);
+  animation: fog-drift ease-in-out infinite alternate;
+}
+#atmosphere.paused i { animation-play-state: paused; }
+@keyframes drift-down {
+  0% { transform: translate3d(-4vw,0,0) rotate(0); }
+  45% { transform: translate3d(3vw,51vh,0) rotate(175deg); }
+  100% { transform: translate3d(-2vw,114vh,0) rotate(390deg); }
+}
+@keyframes rain-down { from { transform: rotate(12deg); } to { transform: translate3d(-24vh,116vh,0) rotate(12deg); } }
+@keyframes fog-drift { from { transform: translate(-12%,15%); } to { transform: translate(15%,-12%); } }

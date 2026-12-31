@@ -38,6 +38,13 @@ const DEFAULTS = {
   scale: 100,
   position: "center",
   accent: "snow",
+  scene: "classic",
+  atmosphereEffect: "preset",
+  clockFace: "preset",
+  poster: false,
+  posterPosition: "right",
+  cinema: false,
+  liteMode: false,
   surfaceStyle: "frosted",
   customWallpaper: "",
   customForeground: "",
@@ -445,7 +452,7 @@ async function applySettingsChanges(changes) {
     if (weatherChanged) updateWeather();
     const drawerKeys = {
       general: ["engine", "showCaption", "hiddenWidgets", "layoutMode"],
-      appearance: ["accent", "surfaceStyle", "themeMode"],
+      appearance: ["scene", "atmosphereEffect", "clockFace", "poster", "posterPosition", "cinema", "liteMode", "accent", "surfaceStyle", "themeMode"],
       background: ["customWallpaper", "customForeground", "foregroundEnabled", "foregroundBehindWidgets", "customVideo", "hasCustomVideo", "videoEnabled", "parallaxEnabled", "brightness", "shade", "scale", "position", "daylightWallpaper"],
       snow: ["snowEnabled", "snowAccumulation", "snowSchedule", "snowDensity", "snowWind"],
       weather: ["city", "cityLocation", "units", "widgetSizes"],
@@ -504,7 +511,7 @@ function applyAppearanceVars() {
   const brightness = Number(settings.brightness) || DEFAULTS.brightness;
   const shade = Number(settings.shade) || 0;
   const scale = Number(settings.scale) || 100;
-  const parallaxActive = Boolean(settings.parallaxEnabled) && !reducedMotion.matches;
+  const parallaxActive = Boolean(settings.parallaxEnabled) && !settings.liteMode && !reducedMotion.matches;
   document.documentElement.style.setProperty("--wallpaper-brightness", String(brightness / 100));
   document.documentElement.style.setProperty("--wallpaper-shade", String(shade / 100));
   document.documentElement.style.setProperty("--wallpaper-scale", String((scale / 100) * (parallaxActive ? 1.025 : 1)));
@@ -905,6 +912,7 @@ function applyWallpaperImage(wallpaper, value) {
   if (appliedWallpaperImage === value) return;
   appliedWallpaperImage = value;
   wallpaper.style.backgroundImage = value;
+  globalThis.YunagiAtmosphere?.sampleImage(wallpaperObjectUrl || "Image.webp");
 }
 
 function updateWallpaperImage() {
@@ -1079,7 +1087,7 @@ function updateTheme() {
   }
   const palette = ACCENT_PALETTES[theme];
   document.documentElement.dataset.theme = settings.themeMode === "manual" ? theme : settings.themeMode;
-  document.documentElement.style.setProperty("--accent", palette.color);
+  document.documentElement.style.setProperty("--accent", globalThis.YunagiAtmosphere?.palette(palette.color) || palette.color);
   document.documentElement.style.setProperty("--glass-edge", palette.edge);
 }
 
@@ -1115,12 +1123,20 @@ async function updateWallpaperVideo() {
     return;
   }
   const source = settings.customVideo;
+  if (document.hidden) return;
+  const current = generation => generation === videoLoadGeneration && !document.hidden &&
+    settings.videoEnabled && settings.customVideo === source;
+  async function play(generation) {
+    try { await video.play(); }
+    catch (error) {
+      if (!current(generation) || error?.name === "AbortError") return;
+      video.classList.remove("is-active");
+      showToast("Не удалось запустить видеообои");
+    }
+  }
   if (videoObjectSource === source) {
     video.classList.add("is-active");
-    if (video.paused) {
-      const playRequest = video.play();
-      if (playRequest?.catch) playRequest.catch(() => { video.classList.remove("is-active"); showToast("Не удалось запустить видеообои"); });
-    }
+    if (video.paused) await play(videoLoadGeneration);
     return;
   }
   if (videoLoadingSource === source && videoLoadingPromise) {
@@ -1140,7 +1156,7 @@ async function updateWallpaperVideo() {
     const response = await fetch(source);
     if (!response.ok) throw new Error("Не удалось прочитать видеообои");
     const objectUrl = URL.createObjectURL(await response.blob());
-    if (generation !== videoLoadGeneration || !settings.videoEnabled || settings.customVideo !== source) {
+    if (!current(generation)) {
       URL.revokeObjectURL(objectUrl);
       return;
     }
@@ -1149,11 +1165,10 @@ async function updateWallpaperVideo() {
     video.src = objectUrl;
     video.load();
     video.classList.add("is-active");
-    try { await video.play(); }
-    catch { video.classList.remove("is-active"); showToast("Не удалось запустить видеообои"); }
+    await play(generation);
   })();
   try { await videoLoadingPromise; }
-  catch (error) { video.classList.remove("is-active"); showToast(error.message || "Не удалось загрузить видеообои"); }
+  catch (error) { if (!current(generation)) return; video.classList.remove("is-active"); showToast(error.message || "Не удалось загрузить видеообои"); }
   finally {
     if (generation === videoLoadGeneration) { videoLoadingSource = ""; videoLoadingPromise = null; }
   }
@@ -1165,7 +1180,7 @@ function isWinterSeason() {
 }
 
 function isSnowEffectActive() {
-  return Boolean(settings.snowEnabled || (settings.snowSchedule && isWinterSeason()));
+  return !settings.liteMode && Boolean(settings.snowEnabled || (settings.snowSchedule && isWinterSeason()));
 }
 
 // Фавикон сайта по домену. Адреса бывают без протокола и с путём — вытаскиваем
@@ -1359,6 +1374,7 @@ let clockTickTimer = 0;
 // а не каждую секунду.
 function scheduleClockTick() {
   clearTimeout(clockTickTimer);
+  if (document.hidden) return;
   const now = new Date();
   const delay = 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 25;
   clockTickTimer = setTimeout(() => { updateClock(); scheduleClockTick(); }, delay);
@@ -1434,6 +1450,7 @@ function paintWeather(data, stale = false) {
   if (typeof temp !== "number") throw new Error("В ответе сервиса нет температуры");
   const symbol = current.next_1_hours?.summary?.symbol_code || current.next_6_hours?.summary?.symbol_code || current.next_12_hours?.summary?.symbol_code;
   const [icon, description] = weatherPresentation(symbol);
+  globalThis.YunagiAtmosphere?.weather(stale ? "" : symbol);
   const upcoming = stale ? "" : upcomingWeatherLine(data.timeseries, temp);
   $("#weatherIcon").innerHTML = weatherSvg(icon);
   $("#weatherTemp").textContent = displayTemperature(temp);
@@ -1467,6 +1484,7 @@ async function updateWeather(force = false) {
   weatherLoading = true;
   if (weatherPanelOpen) renderWeatherPanel();
   if (!cached) {
+    globalThis.YunagiAtmosphere?.weather("");
     weatherDetails = null;
     $("#weatherDescription").textContent = "Обновляем прогноз";
     $("#weatherCity").textContent = city;
@@ -1965,6 +1983,7 @@ function renderTabSettings(content) {
 function renderAppearanceSettings(content) {
   content.append(...drawerHeading("Оформление", "Настрой поверхности виджетов и цвет интерфейса."));
 
+  globalThis.YunagiAtmosphere?.controls(content);
   const visual = makeSection("Поверхности виджетов");
   const surfaces = el("div", "surface-options");
   surfaces.setAttribute("role", "group"); surfaces.setAttribute("aria-label", "Оформление виджетов");
@@ -1990,10 +2009,10 @@ function renderAppearanceSettings(content) {
   content.append(visual);
 
   const theme = makeSection("Цвет интерфейса");
-  const accent = makeSelect([["snow", "Снежный"], ["ice", "Ледяной"], ["lavender", "Лавандовый"], ["rose", "Розовый рассвет"], ["moss", "Мох" ]], settings.accent);
+  const accent = makeSelect([["snow", "Базовый для пресета"], ["ice", "Ледяной"], ["lavender", "Лавандовый"], ["rose", "Розовый рассвет"], ["moss", "Мох" ]], settings.accent);
   accent.disabled = settings.themeMode !== "manual";
   accent.addEventListener("change", () => { settings.accent = accent.value; renderAppearance(); saveSettings(); });
-  const themeMode = makeSelect([["manual", "Вручную"], ["time", "По времени суток"], ["season", "По сезону"]], settings.themeMode);
+  const themeMode = makeSelect([["manual", "Вручную"], ["wallpaper", "По обоям"], ["time", "По времени суток"], ["season", "По сезону"]], settings.themeMode);
   themeMode.addEventListener("change", () => {
     settings.themeMode = themeMode.value;
     accent.disabled = settings.themeMode !== "manual";
@@ -2012,7 +2031,10 @@ async function commitMediaSettings(patch, message) {
   const sourceProfile = settings.activeProfileId;
   const previous = Object.fromEntries(Object.keys(patch).map(key => [key, settings[key]]));
   Object.assign(settings, patch);
-  renderAppearance();
+  // Avoid decoding a replacement or tearing down the current video until
+  // storage confirms the change. A rejected write leaves playback intact.
+  const videoChange = Object.hasOwn(patch, "customVideo");
+  if (!videoChange) renderAppearance();
   const saved = await saveSettings({ includeMedia: true });
   if (settings.activeProfileId !== sourceProfile) return saved;
   if (!saved) {
@@ -2023,6 +2045,7 @@ async function commitMediaSettings(patch, message) {
     renderDrawer();
     return false;
   }
+  if (videoChange) renderAppearance();
   renderDrawer();
   showToast(message);
   return true;
@@ -2403,7 +2426,7 @@ function normalizeImportedSettings(source) {
   };
   const sizes = input.widgetSizes && typeof input.widgetSizes === "object" ? input.widgetSizes : {};
   const positionOptions = ["center", "center 35%", "center 65%", "left center", "right center"];
-  const themes = ["manual", "time", "season"];
+  const themes = ["wallpaper", "manual", "time", "season"];
   const accents = Object.keys(ACCENT_PALETTES);
   const taskList = Array.isArray(input.focusTasks) ? input.focusTasks : [];
   return {
@@ -2435,6 +2458,13 @@ function normalizeImportedSettings(source) {
     shade: clamp(input.shade, 0, 60, DEFAULTS.shade),
     scale: clamp(input.scale, 85, 130, DEFAULTS.scale),
     position: positionOptions.includes(input.position) || /^50% (100|[1-9]?\d)%$/.test(input.position) ? input.position : DEFAULTS.position,
+    scene: ["yoru","sakura","yuki","kuro","yunagi"].includes(input.scene) ? input.scene : "classic",
+    atmosphereEffect: ["weather","rain","petals","leaves","fog","snow","off"].includes(input.atmosphereEffect) ? input.atmosphereEffect : "preset",
+    clockFace: ["normal","tall","light","serif"].includes(input.clockFace) ? input.clockFace : "preset",
+    posterPosition: input.posterPosition === "center" ? "center" : "right",
+    poster: input.poster === true,
+    cinema: input.cinema === true,
+    liteMode: input.liteMode === true,
     accent: accents.includes(input.accent) ? input.accent : DEFAULTS.accent,
     surfaceStyle: ["metal", "frosted", "clear"].includes(input.surfaceStyle) ? input.surfaceStyle : DEFAULTS.surfaceStyle,
     themeMode: themes.includes(input.themeMode) ? input.themeMode : "manual",
@@ -2579,7 +2609,7 @@ function renderClockSettings(content) {
   content.append(...drawerHeading("Часы и дата", "Настрой формат времени и размеры виджетов."));
   const section = makeSection("Отображение");
   const format = makeSelect([["24", "24 часа"], ["12", "12 часов"]], settings.timeFormat);
-  format.addEventListener("change", async () => { settings.timeFormat = format.value; updateClock(); await saveSettings(); });
+  format.addEventListener("change", async () => { settings.timeFormat = format.value; updateTheme(); updateClock(); await saveSettings(); });
   section.append(makeRow("Формат времени", "Для цифровых часов и режима бездействия.", format));
   content.append(section);
   const idle = makeSection("Режим бездействия");
@@ -2894,12 +2924,15 @@ function pickCaptionIndex() {
 function startCaptionRotation() {
   const caption = $("#searchCaption");
   if (!caption) return;
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // При открытии вкладки фраза тоже случайная — не первая из списка.
   captionIndex = Math.floor(Math.random() * SEARCH_CAPTIONS.length);
   caption.textContent = SEARCH_CAPTIONS[captionIndex];
-  if (reduced || SEARCH_CAPTIONS.length < 2) return;
+  scheduleCaptionRotation();
+}
+
+function scheduleCaptionRotation() {
   clearInterval(captionTimer);
+  if (document.hidden || SEARCH_CAPTIONS.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   captionTimer = window.setInterval(() => {
     if (document.hidden || document.body.classList.contains("focus-mode") || document.body.classList.contains("hide-caption")) return;
     setCaptionText(pickCaptionIndex());
@@ -3087,6 +3120,7 @@ function animateSnow(timestamp) {
 }
 
 function setSnowEffect(enabled) {
+  globalThis.YunagiAtmosphere?.syncEffect();
   const canvas = $("#snowCanvas");
   if (!canvas) return;
   if (snowFrame) cancelAnimationFrame(snowFrame);
@@ -3230,6 +3264,8 @@ function setupEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       flushPendingSave();
+      clearTimeout(clockTickTimer);
+      clearInterval(captionTimer);
       clearTimeout(idleTimer);
       idleTimer = 0;
       hideIdleClock();
@@ -3240,6 +3276,9 @@ function setupEvents() {
       snowDrifts?.forgetPointer();
     } else {
       resetIdleTimer(true);
+      updateClock();
+      scheduleClockTick();
+      scheduleCaptionRotation();
       updateTheme();
       scheduleWallpaperVideo();
       updateWeather();
@@ -3249,7 +3288,7 @@ function setupEvents() {
   window.addEventListener("pagehide", flushPendingSave);
   document.addEventListener("pointermove", (event) => {
     resetIdleTimer();
-    if (!settings.parallaxEnabled || reducedMotion.matches || event.pointerType !== "mouse" || document.body.classList.contains("drawer-open")) return;
+    if (settings.liteMode || !settings.parallaxEnabled || reducedMotion.matches || event.pointerType !== "mouse" || document.body.classList.contains("drawer-open")) return;
     if (parallaxFrame) return;
     const x = event.clientX;
     const y = event.clientY;
