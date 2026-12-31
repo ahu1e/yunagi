@@ -42,6 +42,7 @@ const DEFAULTS = {
   atmosphereEffect: "preset",
   clockFace: "preset",
   poster: false,
+  posterPosition: "right",
   cinema: false,
   liteMode: false,
   surfaceStyle: "frosted",
@@ -451,7 +452,7 @@ async function applySettingsChanges(changes) {
     if (weatherChanged) updateWeather();
     const drawerKeys = {
       general: ["engine", "showCaption", "hiddenWidgets", "layoutMode"],
-      appearance: ["scene", "atmosphereEffect", "clockFace", "poster", "cinema", "liteMode", "accent", "surfaceStyle", "themeMode"],
+      appearance: ["scene", "atmosphereEffect", "clockFace", "poster", "posterPosition", "cinema", "liteMode", "accent", "surfaceStyle", "themeMode"],
       background: ["customWallpaper", "customForeground", "foregroundEnabled", "foregroundBehindWidgets", "customVideo", "hasCustomVideo", "videoEnabled", "parallaxEnabled", "brightness", "shade", "scale", "position", "daylightWallpaper"],
       snow: ["snowEnabled", "snowAccumulation", "snowSchedule", "snowDensity", "snowWind"],
       weather: ["city", "cityLocation", "units", "widgetSizes"],
@@ -2460,6 +2461,7 @@ function normalizeImportedSettings(source) {
     scene: ["yoru","sakura","yuki","kuro","yunagi"].includes(input.scene) ? input.scene : "classic",
     atmosphereEffect: ["weather","rain","petals","leaves","fog","snow","off"].includes(input.atmosphereEffect) ? input.atmosphereEffect : "preset",
     clockFace: ["normal","tall","light","serif"].includes(input.clockFace) ? input.clockFace : "preset",
+    posterPosition: input.posterPosition === "center" ? "center" : "right",
     poster: input.poster === true,
     cinema: input.cinema === true,
     liteMode: input.liteMode === true,

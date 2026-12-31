@@ -42,6 +42,14 @@ const { createBrowserFixture, root } = require('./browser-fixture.cjs');
       await page.screenshot({path:path.join(dir,'poster-'+name+'.png')});
       await open();
     }
+    const weather = await page.locator('.weather-card').boundingBox();
+    const links = await page.locator('.bookmarks-card').boundingBox();
+    assert.ok(links.y > weather.y + weather.height);
+    const position = page.getByRole('combobox',{name:'Положение часов на постере'});
+    await position.selectOption('center');
+    await settle();
+    const center = await page.locator('#clockCard').boundingBox();
+    assert.ok(Math.abs(center.x + center.width/2 - 720) < 2);
     await page.setViewportSize({width:390,height:720});
     await settle();
     assert.ok((await page.locator('#digitalTime').boundingBox()).width < 200);

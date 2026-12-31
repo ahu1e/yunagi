@@ -242,9 +242,9 @@ body[data-layout-mode]:not([data-layout-mode="custom"]) .workspace-tools { posit
    original positions, visibility and sizing, even on a narrow window. */
 @media (min-width: 900px) and (min-height: 560px) {
   :root[data-poster=true] body[data-layout-mode]:not(.layout-editing) .canvas .right-stack > :is(.clock-card,.date-card) {
-    --poster-size: min(17vw, 23vh, calc((100vw - 530px) / 3.2));
-    left: 50% !important;
-    width: min(60vw, calc(100vw - 520px)) !important;
+    --poster-size: var(--poster-scale, min(17vw, 23vh, calc((100vw - 530px) / 3.2)));
+    left: var(--poster-x, 50%) !important;
+    width: var(--poster-width, min(60vw, calc(100vw - 520px))) !important;
     min-height: 0;
     height: auto !important;
     padding: 0;
@@ -259,6 +259,38 @@ body[data-layout-mode]:not([data-layout-mode="custom"]) .workspace-tools { posit
     justify-content: center;
     align-items: center;
   }
+  :root[data-poster=true][data-poster-position=right] .right-stack {
+    --poster-scale: min(11.5vw, 19vh);
+    --poster-x: 81.5%;
+    --poster-width: 33vw;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) #leftStack > :is(.weather-card,.bookmarks-card) {
+    left: var(--gutter-x) !important;
+    width: 184px !important;
+    transform: none;
+    padding: 14px;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .weather-card {
+    top: var(--gutter-y) !important;
+    height: 110px !important;
+    min-height: 0;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .weather-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .bookmarks-card {
+    top: calc(var(--gutter-y) + 128px) !important;
+    max-height: calc(100vh - 244px) !important;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .weather-card[hidden] + .bookmarks-card { top: var(--gutter-y) !important; }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .bookmarks-card .bookmark-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  :root[data-poster=true] body[data-layout-mode=free]:not(.layout-editing) .search-area { max-width: calc(100vw - 480px); left: 50% !important; transform: translateX(-50%); }
   :root[data-poster=true] body:not(.layout-editing) .right-stack .glass::before { display: none; }
   :root[data-poster=true] body:not(.layout-editing) .right-stack .clock-card {
     top: calc(6vh + 36px) !important;

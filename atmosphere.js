@@ -53,6 +53,7 @@ globalThis.YunagiAtmosphere = (() => {
     const lite = String(Boolean(settings.liteMode));
     if (root.dataset.lite !== lite) root.dataset.lite = lite;
     root.dataset.poster = String(Boolean(settings.poster));
+    root.dataset.posterPosition = settings.posterPosition;
     root.dataset.hourFormat = settings.timeFormat;
     root.dataset.cinema = String(Boolean(settings.cinema));
     root.style.setProperty("--scene-ink", ink);
@@ -129,6 +130,7 @@ globalThis.YunagiAtmosphere = (() => {
       node.addEventListener("change", () => { settings[key] = node.value; updateTheme(); saveSettings(); });
       gallery.append(makeRow(title, "", node));
     };
+    select("posterPosition", "Положение часов на постере", [["right","Справа"],["center","По центру"]]);
     select("clockFace", "Цифры часов", [["preset","Как в пресете"],["normal","Классические"],["tall","Высокие"],["light","Тонкие"],["serif","С засечками"]]);
     select("atmosphereEffect", "Эффект на фоне", [["preset","Как в пресете"],["weather","По погоде"],["rain","Дождь"],["petals","Сакура"],["leaves","Листопад"],["fog","Туман"],["snow","Снег"],["off","Выключен"]]);
     for (const [key, title, help] of [
