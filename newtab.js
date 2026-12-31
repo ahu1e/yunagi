@@ -1115,12 +1115,20 @@ async function updateWallpaperVideo() {
     return;
   }
   const source = settings.customVideo;
+  if (document.hidden) return;
+  const current = generation => generation === videoLoadGeneration && !document.hidden &&
+    settings.videoEnabled && settings.customVideo === source;
+  async function play(generation) {
+    try { await video.play(); }
+    catch (error) {
+      if (!current(generation) || error?.name === "AbortError") return;
+      video.classList.remove("is-active");
+      showToast("Не удалось запустить видеообои");
+    }
+  }
   if (videoObjectSource === source) {
     video.classList.add("is-active");
-    if (video.paused) {
-      const playRequest = video.play();
-      if (playRequest?.catch) playRequest.catch(() => { video.classList.remove("is-active"); showToast("Не удалось запустить видеообои"); });
-    }
+    if (video.paused) await play(videoLoadGeneration);
     return;
   }
   if (videoLoadingSource === source && videoLoadingPromise) {
@@ -1140,7 +1148,7 @@ async function updateWallpaperVideo() {
     const response = await fetch(source);
     if (!response.ok) throw new Error("Не удалось прочитать видеообои");
     const objectUrl = URL.createObjectURL(await response.blob());
-    if (generation !== videoLoadGeneration || !settings.videoEnabled || settings.customVideo !== source) {
+    if (!current(generation)) {
       URL.revokeObjectURL(objectUrl);
       return;
     }
@@ -1149,11 +1157,10 @@ async function updateWallpaperVideo() {
     video.src = objectUrl;
     video.load();
     video.classList.add("is-active");
-    try { await video.play(); }
-    catch { video.classList.remove("is-active"); showToast("Не удалось запустить видеообои"); }
+    await play(generation);
   })();
   try { await videoLoadingPromise; }
-  catch (error) { video.classList.remove("is-active"); showToast(error.message || "Не удалось загрузить видеообои"); }
+  catch (error) { if (!current(generation)) return; video.classList.remove("is-active"); showToast(error.message || "Не удалось загрузить видеообои"); }
   finally {
     if (generation === videoLoadGeneration) { videoLoadingSource = ""; videoLoadingPromise = null; }
   }
@@ -1359,6 +1366,7 @@ let clockTickTimer = 0;
 // а не каждую секунду.
 function scheduleClockTick() {
   clearTimeout(clockTickTimer);
+  if (document.hidden) return;
   const now = new Date();
   const delay = 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 25;
   clockTickTimer = setTimeout(() => { updateClock(); scheduleClockTick(); }, delay);
@@ -2012,7 +2020,10 @@ async function commitMediaSettings(patch, message) {
   const sourceProfile = settings.activeProfileId;
   const previous = Object.fromEntries(Object.keys(patch).map(key => [key, settings[key]]));
   Object.assign(settings, patch);
-  renderAppearance();
+  // Avoid decoding a replacement or tearing down the current video until
+  // storage confirms the change. A rejected write leaves playback intact.
+  const videoChange = Object.hasOwn(patch, "customVideo");
+  if (!videoChange) renderAppearance();
   const saved = await saveSettings({ includeMedia: true });
   if (settings.activeProfileId !== sourceProfile) return saved;
   if (!saved) {
@@ -2023,6 +2034,7 @@ async function commitMediaSettings(patch, message) {
     renderDrawer();
     return false;
   }
+  if (videoChange) renderAppearance();
   renderDrawer();
   showToast(message);
   return true;
@@ -2894,12 +2906,15 @@ function pickCaptionIndex() {
 function startCaptionRotation() {
   const caption = $("#searchCaption");
   if (!caption) return;
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // При открытии вкладки фраза тоже случайная — не первая из списка.
   captionIndex = Math.floor(Math.random() * SEARCH_CAPTIONS.length);
   caption.textContent = SEARCH_CAPTIONS[captionIndex];
-  if (reduced || SEARCH_CAPTIONS.length < 2) return;
+  scheduleCaptionRotation();
+}
+
+function scheduleCaptionRotation() {
   clearInterval(captionTimer);
+  if (document.hidden || SEARCH_CAPTIONS.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   captionTimer = window.setInterval(() => {
     if (document.hidden || document.body.classList.contains("focus-mode") || document.body.classList.contains("hide-caption")) return;
     setCaptionText(pickCaptionIndex());
@@ -3230,6 +3245,8 @@ function setupEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       flushPendingSave();
+      clearTimeout(clockTickTimer);
+      clearInterval(captionTimer);
       clearTimeout(idleTimer);
       idleTimer = 0;
       hideIdleClock();
@@ -3240,6 +3257,9 @@ function setupEvents() {
       snowDrifts?.forgetPointer();
     } else {
       resetIdleTimer(true);
+      updateClock();
+      scheduleClockTick();
+      scheduleCaptionRotation();
       updateTheme();
       scheduleWallpaperVideo();
       updateWeather();

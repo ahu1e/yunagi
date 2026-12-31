@@ -258,7 +258,30 @@
     const focus = q("#focusOpenTracker"); if (focus) focus.textContent = t ? `◷ ${clock(value)}` : "◷ Таймер";
     document.title = t ? `${clock(value)} · ${t.label} — yunagi` : "yunagi";
   }
+  let trackerInterval = 0;
+  function syncTrackerInterval() {
+    const active = !document.hidden && (state?.timer?.status === "running" ||
+      (view === "stats" && q("#trackerDialog").open));
+    if (active && !trackerInterval) trackerInterval = setInterval(tickTracker, 1000);
+    if (!active && trackerInterval) {
+      clearInterval(trackerInterval);
+      trackerInterval = 0;
+    }
+  }
+  function tickTracker() {
+    if (document.hidden) return;
+    const running = state?.timer?.status === "running";
+    if (running) updateClockDisplay();
+    if (view === "stats" && q("#trackerDialog").open &&
+        (running || statsDate !== localDate(Date.now()) || chartWidth !== q("#trackerWeekChart").clientWidth)) {
+      renderStatistics();
+    }
+    if (running && state.timer.deadline && Date.now() >= state.timer.deadline && !busy) request().catch(error => showToast(error.message));
+
+  }
+
   function renderTracker() {
+    syncTrackerInterval();
     if (!state) return;
     renderTaskOptions(); renderTimerControls(); updateClockDisplay();
     if (state.timer) { q("#trackerLabel").value = state.timer.label; q("#trackerProject").value = state.timer.project; q("#trackerPhaseChoice").value = state.timer.phase; }
@@ -431,6 +454,8 @@
     on("#exportTrackerCsv", "click", () => download(YunagiTracker.csv(filteredSessions()), "text/csv;charset=utf-8", `yunagi-sessions-${localDate(Date.now())}.csv`));
     globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => { if (area === "local" && changes[YunagiTracker.KEY]?.newValue) accept(changes[YunagiTracker.KEY].newValue); });
     window.addEventListener("storage", event => { if (event.key === "yunagi-settings") request().catch(error => showToast(error.message)); });
+    on("#trackerDialog", "close", syncTrackerInterval);
+    document.addEventListener("visibilitychange", syncTrackerInterval);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) request().catch(error => showToast(error.message)); });
     window.addEventListener("pagehide", () => ambient.stop());
     const focusButton = node("button", "focus-timer-shortcut", "◷ Таймер"); focusButton.id = "focusOpenTracker"; focusButton.type = "button"; focusButton.setAttribute("aria-label", "Открыть таймер в режиме фокуса"); focusButton.addEventListener("click", openTracker); q(".focus-topline").insertBefore(focusButton, q("#closeFocusMode"));
@@ -449,16 +474,6 @@
     } catch (error) {
       console.warn("yunagi tracker initialization:", error); showToast("Не удалось загрузить трекер. Нажми «Трекер», чтобы повторить.");
     }
-    setInterval(() => {
-      if (document.hidden) return;
-      const running = state?.timer?.status === "running";
-      if (running) updateClockDisplay();
-      if (view === "stats" && q("#trackerDialog").open &&
-          (running || statsDate !== localDate(Date.now()) || chartWidth !== q("#trackerWeekChart").clientWidth)) {
-        renderStatistics();
-      }
-      if (running && state.timer.deadline && Date.now() >= state.timer.deadline && !busy) request().catch(error => showToast(error.message));
-    }, 1000);
   }
   globalThis.YunagiFeatures = { init, handleKey, settingsChanged, profileChanged, request, openTracker, openCommands, openSounds, paletteCommands, startSearchTimer, get ambient() { return ambient; }, get state() { return state; } };
 })();

@@ -100,10 +100,19 @@ const {createBrowserFixture,root}=require('./browser-fixture.cjs');
     assert.equal(await page.evaluate(()=>__stored.customVideo),video);
     assert.match(await page.locator('#toast').textContent(),/Не удалось сохранить/);
     await page.evaluate(()=>{__failNextWrites=1;});
+    await page.evaluate(() => {
+      const video = document.querySelector('#wallpaperVideo');
+      window.__playAttempts = 0;
+      video.play = async () => { window.__playAttempts++; throw Error('unexpected playback'); };
+    });
     await page.locator('input[type="file"][accept="video/mp4,video/webm"]').setInputFiles({name:'video.webm',mimeType:'video/webm',buffer:Buffer.from('replacement')});
     await page.waitForFunction(()=>__failNextWrites===0);await settle();
     assert.equal(await page.evaluate(()=>settings.customVideo),video);
     assert.equal(await page.evaluate(()=>settings.videoEnabled),false);
+    assert.equal(await page.evaluate(() => {
+      delete document.querySelector('#wallpaperVideo').play;
+      return window.__playAttempts;
+    }), 0, 'a failed replacement never starts playback');
     assert.equal(await page.evaluate(()=>__stored.customVideo),video);
     assert.match(await page.locator('#toast').textContent(),/Не удалось сохранить/);
     await page.getByRole('button',{name:'Вернуть исходные обои',exact:true}).click();await settle();
